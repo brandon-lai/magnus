@@ -246,7 +246,23 @@ export function calendar(c: Pick<Career, "ruleset" | "season">): Slot[] {
   return out.sort((a, b) => a.week - b.week || b.event.points - a.event.points)
 }
 
-export const title = (e: RuleEvent, c: Pick<Career, "country">) => e.name.replace("{club}", c.country === "United States" ? "Harrow Creek" : "Kestrel Park")
+// Placeholder names in the ruleset, filled with invented places (ours, none real). Your home
+// county, state and conference stay the same all career; schools and circuit stops vary.
+const PLACES = {
+  county: ["Harlan", "Ashby", "Marlow", "Redfield", "Easton", "Whitcombe"],
+  state: ["Lakeland", "Bayshore", "Highland", "Prairie", "Tidewater", "Pinecrest"],
+  conference: ["Lakeshore", "High Plains", "Tidewater", "Granite"],
+  school: ["Halvorsen", "Ridgemont", "Calder Point", "Weyland", "Ostrander", "Penhallow", "Tamsin Bay", "Corriveau"],
+  stop: ["Spring", "Midsummer", "Harvest", "Lowcountry", "Canyon", "Lakes", "Heartland", "Coastal"],
+} as const
+export const title = (e: RuleEvent, c: Pick<Career, "country" | "seed">, week = 0) =>
+  e.name.replace(/\{(\w+)\}/g, (_, k: string) => {
+    if (k === "club") return c.country === "United States" ? "Harrow Creek" : "Kestrel Park"
+    const list = PLACES[k as keyof typeof PLACES]
+    if (!list) return k
+    const varies = k === "school" || k === "stop"
+    return list[h32(c.seed, strHash(k), varies ? week : 0) % list.length]
+  })
 
 // ---------------------------------------------------------------- the ranking
 
@@ -342,7 +358,7 @@ export function enter(c: Career, key: string, mode: Mode): Career {
   next.entries.push({ key, mode })
   const term = termOf(r, slot.week)
   if (term >= 0 && awayInTerm(c, slot.event)) next.absences[`${c.season}:${term}`] = (next.absences[`${c.season}:${term}`] ?? 0) + 1
-  next.news.push({ season: c.season, week: c.week, text: `Entered the ${title(slot.event, c)}, week ${slot.week}${chk.via === "qualifier" ? ", through sectional qualifying" : ""}. ${money(chk.cost)} paid.` })
+  next.news.push({ season: c.season, week: c.week, text: `Entered the ${title(slot.event, c, slot.week)}, week ${slot.week}${chk.via === "qualifier" ? ", through sectional qualifying" : ""}. ${money(chk.cost)} paid.` })
   return next
 }
 
@@ -536,11 +552,11 @@ export function advance(c: Career, sim: Sim, field: Golfer[], played: Played = {
     for (const l of board.lines) if (l.id !== ME && Math.abs(l.pos - me.pos) <= 5) next.meetings[l.id] = (next.meetings[l.id] ?? 0) + 1
     const shown = board.lines.filter((l) => l.pos <= 10 || Math.abs(l.pos - me.pos) <= 2)
     next.results.push({
-      season: c.season, week: c.week, event: e.id, name: title(e, c), mode, pos: me.pos, tied: me.tied, field: board.lines.length,
+      season: c.season, week: c.week, event: e.id, name: title(e, c, slot.week), mode, pos: me.pos, tied: me.tied, field: board.lines.length,
       to_par: me.to_par, rounds: me.rounds, made_cut: me.made_cut, points: me.points,
       board: shown.map((l) => ({ id: l.id, pos: l.pos, tied: l.tied, to_par: l.to_par, made_cut: l.made_cut })),
     })
-    if (e.advance && me.pos <= e.advance) next.honours.push(`${title(e, c)}: ${e.prize ?? "advanced"}`)
+    if (e.advance && me.pos <= e.advance) next.honours.push(`${title(e, c, slot.week)}: ${e.prize ?? "advanced"}`)
     // Handicap: rounds you played are differentials against the setup's rating; rounds
     // you simmed come from your index and hold it, never move it.
     const rating = PAR + 1 + (SETUP[e.tier] ?? 0)
@@ -555,16 +571,16 @@ export function advance(c: Career, sim: Sim, field: Golfer[], played: Played = {
     const place = `${me.tied ? "T" : ""}${me.pos}`
     next.news.push({
       season: c.season, week: c.week,
-      text: me.pos === 1 ? `You won the ${title(e, c)}${me.matches_won ? `, ${me.matches_won} matches unbeaten` : ` at ${toPar(me.to_par)}`}.` : me.made_cut ? `${place} at the ${title(e, c)}, ${toPar(me.to_par)}: ${me.points.toFixed(1)} ranking points.` : `Missed the cut at the ${title(e, c)} (${toPar(me.to_par)}).`,
+      text: me.pos === 1 ? `You won the ${title(e, c, slot.week)}${me.matches_won ? `, ${me.matches_won} matches unbeaten` : ` at ${toPar(me.to_par)}`}.` : me.made_cut ? `${place} at the ${title(e, c, slot.week)}, ${toPar(me.to_par)}: ${me.points.toFixed(1)} ranking points.` : `Missed the cut at the ${title(e, c, slot.week)} (${toPar(me.to_par)}).`,
     })
     if (me.pos === 1) {
-      if (e.prize && !e.advance) next.honours.push(`${title(e, c)} champion: ${e.prize}`)
-      else if (!e.prize) next.honours.push(`${title(e, c)} champion, season ${c.season}`)
+      if (e.prize && !e.advance) next.honours.push(`${title(e, c, slot.week)} champion: ${e.prize}`)
+      else if (!e.prize) next.honours.push(`${title(e, c, slot.week)} champion, season ${c.season}`)
       if (e.fast_track_win) next.fastTrack.wins += e.fast_track_win
     }
     if (e.team) {
       next.fastTrack.teams += e.fast_track_selection ?? 0
-      next.honours.push(`Selected for the ${title(e, c)}, season ${c.season}`)
+      next.honours.push(`Selected for the ${title(e, c, slot.week)}, season ${c.season}`)
     }
   }
   // Your week off the course.

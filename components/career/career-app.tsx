@@ -85,7 +85,7 @@ export function CareerApp() {
     )
   }
   return (
-    <main id="main" className="mx-auto grid w-full max-w-3xl gap-6 p-4 sm:p-8">
+    <main id="main" className="mx-auto grid w-full grid-cols-[minmax(0,1fr)] max-w-3xl gap-6 p-4 sm:p-8">
       <header className="grid gap-2">
         <Link href="/" className="w-fit text-sm text-muted-foreground underline-offset-4 hover:underline">
           Magnus
@@ -335,7 +335,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
   if (c.exit) return <Ending c={c} field={field} onLeave={onLeave} />
 
   return (
-    <main id="main" className="mx-auto grid w-full max-w-5xl gap-4 p-4 sm:p-8">
+    <main id="main" className="mx-auto grid w-full grid-cols-[minmax(0,1fr)] max-w-5xl gap-4 p-4 sm:p-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="grid gap-1">
           <button type="button" onClick={onLeave} className="hit-44 w-fit text-left text-sm text-muted-foreground underline-offset-4 hover:underline">
@@ -370,7 +370,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
       {need ? (
         <section aria-labelledby="owed-title" className="plate-raised grid gap-3 p-4">
           <h2 id="owed-title" className="semiwide text-lg font-semibold">
-            {E.title(need.slot.event, c)}: round {need.round} of {need.rounds}
+            {E.title(need.slot.event, c, need.slot.week)}: round {need.round} of {need.rounds}
           </h2>
           <p className="text-sm text-muted-foreground">
             {need.mode === "pressure" ? "Holes 16, 17 and 18 are yours. The rest of the round comes from your form." : "Every hole is yours. Your score is your round."}
@@ -399,7 +399,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
         </div>
       )}
 
-      <Tabs defaultValue="schedule" className="grid gap-4">
+      <Tabs defaultValue="schedule" className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <TabsList aria-label="Career">
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
           <TabsTrigger value="results">Results</TabsTrigger>
@@ -527,7 +527,7 @@ function Schedule({ c, onChange, onError }: { c: E.Career; onChange: (c: E.Caree
           {slots.map((s) => {
             const mode = entered.get(s.key)
             const chk = E.entryCheck(c, s)
-            const name = E.title(s.event, c)
+            const name = E.title(s.event, c, s.week)
             return (
               <TableRow key={s.key} data-state={mode ? "selected" : undefined}>
                 <TableCell className="nums align-top">{s.week}</TableCell>
@@ -736,7 +736,7 @@ function Ending({ c, field, onLeave }: { c: E.Career; field: E.Golfer[] | null; 
   const best = [...c.results].sort((a, b) => a.pos - b.pos)[0]
   const rv = field ? E.rivals(c, field, 3) : []
   return (
-    <main id="main" className="mx-auto grid w-full max-w-2xl gap-6 p-4 sm:p-8">
+    <main id="main" className="mx-auto grid w-full grid-cols-[minmax(0,1fr)] max-w-2xl gap-6 p-4 sm:p-8">
       <section aria-labelledby="end-title" className="plate-raised enter grid gap-4 p-6">
         <p className="text-sm text-muted-foreground">
           {c.name} · season {exit.season}, week {exit.week} · age {c.age}
