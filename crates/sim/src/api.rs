@@ -10,6 +10,7 @@
 use crate::caddie;
 use crate::clubs::ClubId;
 use crate::course::{Course, CourseSpec, Hole, P2};
+use crate::event::{EventSpec, Entrant};
 use crate::lie::Lie;
 use crate::plausible::{check_round, check_trace, RoundCheck};
 use crate::round::{prepare, replay, resolve, shot_seed, start_sim, Card, Conditions, HoleState, Player, Prepared, RoundTrace, ShotInput};
@@ -42,6 +43,10 @@ enum Cmd {
     /// golfer's choice for the current ball. Play never calls it, and its stroke still has
     /// to be made through the real input path to count.
     BotShot { device: Device, seed: u64 },
+    /// The career's generated field: every golfer, from one seed.
+    Field { seed: u64, #[serde(default)] size: Option<usize> },
+    /// One simulated event: leaderboard, cut, bracket and ranking points.
+    Event { spec: EventSpec, entrants: Vec<Entrant>, seed: u64 },
 }
 
 struct Run {
@@ -281,6 +286,13 @@ impl Engine {
                 json!({ "card": r.card, "complete": r.complete, "ignored": r.ignored,
                         "bits": r.bits.iter().map(|b| format!("{b:016x}")).collect::<Vec<_>>(),
                         "fingerprint": fingerprint(&r.bits) })
+            }
+            Cmd::Field { seed, size } => json!(crate::field::generate(seed, size.unwrap_or(crate::field::FIELD_SIZE).min(6000))),
+            Cmd::Event { spec, entrants, seed } => {
+                if entrants.len() < 2 || entrants.len() > 400 {
+                    return err("an event needs 2 to 400 entrants");
+                }
+                json!(crate::event::simulate(&spec, &entrants, seed))
             }
         }
     }
