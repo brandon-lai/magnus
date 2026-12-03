@@ -462,7 +462,6 @@ Then run Supabase's security advisor. The only finding should be the information
 
 ## Credits
 
-- Wind method in the grass and trees: the gokayfem/glsl-studies wind study, MIT, "Copyright (c) 2026 Gökay Aydoğan". The shaders are written fresh from its method.
-- three.js (MIT). The game ships its Basis Universal transcoder (Apache-2.0, copied from `three/examples/jsm/libs/basis` into `public/basis` at build time) and its meshoptimizer decoder (MIT).
-- Build time only, nothing shipped: ktx2-encoder (MIT), which wraps the Basis Universal encoder (Apache-2.0); meshoptimizer (MIT); and glTF Transform (MIT).
-- All other code and assets are original to Magnus. Assets added later are listed here with their source and licence.
+Every asset's source and licence is in [CREDITS.md](CREDITS.md). In short: every asset is original to Magnus (generated terrain, shaders, a procedural golfer, synthesised sound). Method credits go to the gokayfem/glsl-studies wind study (MIT) and to Smits and Smith's flight model, and every shipped package is MIT, ISC, Apache-2.0 or OFL.
+
+The favicon, Apple icon and share image are drawn in `scripts/brand/` and rendered by headless Chrome, not by `next/og`: Satori can't set Archivo's `wdth` axis, and the display face is Archivo at width 125. After changing the palette or the mark, run `node scripts/brand.mjs`, look at the PNGs, and commit them.

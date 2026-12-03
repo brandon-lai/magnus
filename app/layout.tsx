@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   title: { default: `${SITE_NAME}: golf where your hands are the skill`, template: `%s – ${SITE_NAME}` },
   description: SITE_DESCRIPTION,
   applicationName: SITE_NAME,
-  openGraph: { type: "website", siteName: SITE_NAME, url: "/" },
+  openGraph: { type: "website", siteName: SITE_NAME },
   twitter: { card: "summary_large_image" },
 }
 

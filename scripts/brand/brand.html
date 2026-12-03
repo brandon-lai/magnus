@@ -1,0 +1,142 @@
+<!doctype html>
+<!--
+  Magnus's share image and icons, drawn in the design's own world (DESIGN.md): a frame from
+  the Sunday telecast. Edgerton's stroboscope fans the club through impact on black, the
+  tracer leaves it, and a lower-third plate carries the name. Rendered to PNG by
+  scripts/brand.mjs (?og, ?apple, ?icon32, ?icon16); the PNGs are committed under app/.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=block" rel="stylesheet" />
+    <style>
+      :root {
+        --bg: #12100e;
+        --plate: #201e1b;
+        --chalk: #f6f3f0;
+        --muted: #bbb6b1;
+        --rule: #33302c;
+        --tracer: #f14a43;
+        --core: #ffc1b9;
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        overflow: hidden;
+      }
+      svg {
+        display: block;
+      }
+      .plate {
+        position: absolute;
+        right: 64px;
+        bottom: 56px;
+        background: var(--plate);
+        border-radius: 12px;
+        padding: 26px 34px 28px;
+        font-family: Archivo, sans-serif;
+        color: var(--chalk);
+      }
+      .name {
+        font-weight: 700;
+        font-variation-settings: "wdth" 125;
+        font-size: 76px;
+        line-height: 1;
+        letter-spacing: -0.02em;
+      }
+      .line {
+        margin-top: 14px;
+        font-size: 26px;
+        line-height: 1.3;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      addEventListener("error", (e) => (window.__err = String(e.message)))
+      const kind = location.search.slice(1) || "og"
+      const NS = "http://www.w3.org/2000/svg"
+      const el = (name, attrs, parent) => {
+        const e = document.createElementNS(NS, name)
+        for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v))
+        parent?.appendChild(e)
+        return e
+      }
+
+      if (kind === "og") {
+        const W = 1200
+        const H = 630
+        const svg = el("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` }, document.body)
+        const ground = 512
+        // Edgerton's multiflash of the downswing, face-on to a right-hander: the hands travel a
+        // small arc round the shoulders while the club, hinged at the wrists, holds its lag and
+        // then releases through the ball. Flashes are equal in time, so the exposures bunch at
+        // the top and the finish and spread where the club is fastest, at impact.
+        const arm = 100
+        const L = 196
+        const S = [330, ground - arm - L - 2]
+        const deg = Math.PI / 180
+        const n = 21
+        // Equal-time flashes; the club's speed peaks at impact (t = 0.5).
+        const speed = (t) => 0.22 + Math.exp(-(((t - 0.5) / 0.17) ** 2))
+        const cum = [0]
+        for (let i = 1; i <= 400; i++) cum.push(cum[i - 1] + speed((i - 0.5) / 400))
+        const ease = (t) => cum[Math.round(t * 400)] / cum[400]
+        const smooth = (a, b, t) => {
+          const u = Math.min(1, Math.max(0, (t - a) / (b - a)))
+          return u * u * (3 - 2 * u)
+        }
+        const at = (t) => {
+          const aArm = -96 + 192 * ease(t)
+          // The wrists hold their hinge, release into the ball and re-hinge after it.
+          const hinge = t < 0.5 ? -98 * (1 - smooth(0.16, 0.5, t)) : 98 * smooth(0.5, 0.86, t)
+          const aClub = aArm + hinge
+          const hands = [S[0] + arm * Math.sin(aArm * deg), S[1] + arm * Math.cos(aArm * deg)]
+          const dir = [Math.sin(aClub * deg), Math.cos(aClub * deg)]
+          return { aClub, hands, dir, head: [hands[0] + dir[0] * L, hands[1] + dir[1] * L] }
+        }
+        for (let i = 0; i < n; i++) {
+          const t = i / (n - 1)
+          const { aClub, hands, dir, head } = at(t)
+          const impact = i === (n - 1) / 2
+          const o = impact ? 0.95 : 0.42
+          el("line", { x1: hands[0], y1: hands[1], x2: head[0], y2: head[1], stroke: "#f6f3f0", "stroke-opacity": o, "stroke-width": impact ? 2.6 : 2, "stroke-linecap": "round" }, svg)
+          // The head: a short foot off the shaft's end, its sole along the ground at impact.
+          const toe = [Math.sin((aClub - 84) * deg), Math.cos((aClub - 84) * deg)]
+          el("line", { x1: head[0], y1: head[1], x2: head[0] - toe[0] * 15, y2: head[1] - toe[1] * 15, stroke: "#f6f3f0", "stroke-opacity": Math.min(1, o + 0.25), "stroke-width": 6.5, "stroke-linecap": "round" }, svg)
+        }
+        el("line", { x1: 0, y1: ground, x2: W, y2: ground, stroke: "#33302c", "stroke-width": 2 }, svg)
+        // The flight, rising out of frame: a drive's side view with height exaggerated, as a
+        // broadcast tracer reads.
+        const b0 = [at(0.5).head[0] + 24, ground - 9]
+        const b1 = [1096, 96]
+        const pts = []
+        for (let i = 0; i <= 160; i++) {
+          const u = i / 160
+          const f = 0.45 * u + 0.9 * u * u - 0.35 * u * u * u
+          pts.push([b0[0] + (b1[0] - b0[0]) * u, b0[1] - (b0[1] - b1[1]) * f])
+        }
+        const d = "M" + pts.map((p) => p.map((v) => v.toFixed(1)).join(" ")).join(" L")
+        el("path", { d, fill: "none", stroke: "#f14a43", "stroke-width": 7, "stroke-linecap": "round", "stroke-linejoin": "round" }, svg)
+        el("path", { d, fill: "none", stroke: "#ffc1b9", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, svg)
+        el("circle", { cx: b1[0], cy: b1[1], r: 9, fill: "#f6f3f0" }, svg)
+        const plate = document.createElement("div")
+        plate.className = "plate"
+        plate.innerHTML = `<div class="name">Magnus</div><div class="line">Golf where your hands are the skill.</div>`
+        document.body.appendChild(plate)
+      } else {
+        // The icon, from icon.svg; the Apple icon is full-bleed because iOS rounds it itself.
+        const size = kind === "apple" ? 180 : kind === "icon16" ? 16 : 32
+        const img = new Image()
+        img.width = size
+        img.height = size
+        img.src = "icon.svg"
+        if (kind === "apple") img.style.cssText = "background:#12100e;padding:18px;box-sizing:border-box"
+        document.body.appendChild(img)
+      }
+      document.fonts.ready.then(() => (window.__ready = true))
+    </script>
+  </body>
+</html>
