@@ -5,15 +5,19 @@
 // Scenarios
 //   hole     play every hole of the round to the end (the bot picks club, aim and stroke;
 //            the stroke is then made with real input events, so the game reads it like a
-//            player's). REC=out.mp4 records it; SHOTS=dir saves captures along the way.
+//            player's). REC=out.mp4 records it; SHOTS=dir saves captures along the way;
+//            HOLES=n stops once n holes are holed.
 //   effects  swings with chosen strokes, to show each input effect points the right way:
 //            stroke speed → club speed, stroke direction → path, face → curve.
 //   load     cold load at 50 Mbps with the cache off: time and bytes to the first swing.
+//   frame    frame time (rAF intervals) and GPU time on the overview, at address and with
+//            the ball in the air, plus the worker's physics cost per frame.
 //
 // Input: DEVICE=mouse (Input.dispatchMouseEvent), touch (Input.dispatchTouchEvent) or
 // gamepad (navigator.getGamepads stubbed before the page loads, driven per frame).
 // Renderer: GPU=1 (the real GPU through ANGLE Metal) or GL=1 (SwiftShader).
-// Other: REDUCED=1, SEED=n (round seed), Q=extra query string.
+// Other: REDUCED=1, SEED=n (round seed), Q=extra query string, DPR=n (device pixel ratio),
+// FREE=1 (no vsync cap, so frame shows headroom rather than 60).
 //
 // Only the Chrome this script starts is ever stopped.
 import { spawn, execFileSync } from "node:child_process"
@@ -23,7 +27,7 @@ import { join } from "node:path"
 
 const [, , baseUrl, scenario = "hole", width = "1920", height = "1080"] = process.argv
 if (!baseUrl) {
-  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load> [width] [height]")
+  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame> [width] [height]")
   process.exit(2)
 }
 const W = Number(width)
@@ -44,6 +48,8 @@ const chrome = spawn(
       : process.env.GL
         ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--use-gl=angle"]
         : ["--disable-gpu"]),
+    // FREE=1 lifts the vsync cap so the frame scenario can show headroom instead of 60.
+    ...(process.env.FREE ? ["--disable-gpu-vsync", "--disable-frame-rate-limit"] : []),
     "--hide-scrollbars",
     "--no-first-run",
     "--autoplay-policy=no-user-gesture-required",
@@ -141,7 +147,7 @@ on("Runtime.exceptionThrown", (p) => {
   consoleLog.push(`exception: ${text}`.slice(0, 300))
   log("exception:", text.slice(0, 200))
 })
-await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: W < 700 })
+await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: Number(process.env.DPR ?? 1), mobile: W < 700 })
 if (DEVICE === "touch") await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
 if (process.env.REDUCED) await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
 if (DEVICE === "gamepad") {
@@ -402,6 +408,8 @@ async function playHole() {
   await waitFor(`${STATE}.phase !== "overview"`, 30000)
   const log2 = []
   let n = 0
+  let holed = 0
+  const HOLES = Number(process.env.HOLES ?? Infinity)
   for (let guard = 0; guard < 200; guard++) {
     const p = await waitFor(`(() => { const s = ${STATE}; return ["overview", "address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
     if (p === "round-over") break
@@ -415,6 +423,7 @@ async function playHole() {
     if (p === "holed") {
       await sleep(2500)
       await shot(`holed`)
+      if (++holed >= HOLES) break
       await enter()
       continue
     }
@@ -514,6 +523,49 @@ async function effects() {
   return res
 }
 
+async function frame() {
+  await open(`seed=${process.env.SEED ?? "7"}${process.env.Q ? "&" + process.env.Q : ""}`)
+  await js(`(() => { window.__fr = []; let last = performance.now(); const f = (t) => { window.__fr.push(t - last); last = t; requestAnimationFrame(f) }; requestAnimationFrame(f) })()`)
+  await send("Performance.enable", { timeDomain: "timeTicks" })
+  const metrics = async () => Object.fromEntries((await send("Performance.getMetrics")).result.metrics.map((m) => [m.name, m.value]))
+  const sample = async (ms) => {
+    await js(`window.__fr.length = 0`)
+    const m0 = await metrics()
+    await sleep(ms)
+    const m1 = await metrics()
+    const r = await js(`(() => {
+      const a = window.__fr.slice(1).sort((x, y) => x - y), n = a.length, mean = a.reduce((s, x) => s + x, 0) / n
+      const m = window.__magnus.m(), c = document.querySelector("canvas")
+      return { frames: n, meanMs: +mean.toFixed(2), p95Ms: +a[Math.floor(n * 0.95)].toFixed(2), maxMs: +a[n - 1].toFixed(2), fps: +(1000 / mean).toFixed(1),
+        gpuMs: m.gpuMs == null ? null : +m.gpuMs.toFixed(2), ratio: m.ratio == null ? null : +m.ratio.toFixed(2), backend: m.backend, buffer: c ? [c.width, c.height] : null }
+    })()`)
+    // Main-thread busy time per frame (all tasks, and script alone), from Chrome's own counters.
+    r.mainMs = +(((m1.TaskDuration - m0.TaskDuration) * 1000) / r.frames).toFixed(2)
+    r.scriptMs = +(((m1.ScriptDuration - m0.ScriptDuration) * 1000) / r.frames).toFixed(2)
+    return r
+  }
+  // Dynamic resolution settles in the first seconds; measure after it.
+  await sleep(4000)
+  const overview = await sample(5000)
+  await enter()
+  await toAddress()
+  await sleep(3000)
+  const address = await sample(5000)
+  const bot = await js(`window.__magnus.game.sim.call({ cmd: "bot_shot", device: "${DEV_NAME[DEVICE]}", seed: 1000 })`)
+  const s = await js(`(() => { const s = ${STATE}; return { aim: s.aim } })()`)
+  await js(`window.__magnus.game.setClub(${JSON.stringify(bot.input.setup.club)})`)
+  await js(`window.__magnus.game.resetSetup()`)
+  await js(`window.__magnus.game.nudgeAim(${((bot.input.aim - s.aim) * 180) / Math.PI})`)
+  await sleep(600)
+  await stroke(bot.input.trace.samples)
+  await waitFor(`${STATE}.phase !== "address"`, 20000)
+  await sleep(300)
+  const flight = await sample(4000)
+  const physics = await js(`(() => { const a = window.__magnus.m().physics.slice().sort((x, y) => x - y); const n = a.length; return n ? { frames: n, meanMs: +(a.reduce((s, x) => s + x, 0) / n).toFixed(3), p95Ms: +a[Math.floor(n * 0.95)].toFixed(3), maxMs: +a[n - 1].toFixed(3) } : null })()`)
+  const latencies = await js(`window.__magnus.m().latencies`)
+  return { width: W, height: H, dpr: Number(process.env.DPR ?? 1), overview, address, flight, physics, latencies }
+}
+
 async function load() {
   await send("Network.enable")
   await send("Network.setCacheDisabled", { cacheDisabled: true })
@@ -537,6 +589,7 @@ try {
   if (scenario === "hole") out = await playHole()
   else if (scenario === "effects") out = await effects()
   else if (scenario === "load") out = await load()
+  else if (scenario === "frame") out = await frame()
   else throw new Error(`unknown scenario ${scenario}`)
   console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)
