@@ -100,6 +100,11 @@ const send = (method, params = {}) =>
     ws.send(JSON.stringify({ id: n, method, params }))
   })
 const on = (method, fn) => handlers.set(method, [...(handlers.get(method) ?? []), fn])
+/** Send without waiting for the ack: headless Chrome acks input once per frame, and waiting
+ * would stretch a stroke in time. Each event carries its own timestamp instead, as real
+ * pointer hardware does, so the page reads the stroke's true timing. */
+const fire = (method, params = {}) => ws.send(JSON.stringify({ id: ++msgId, method, params }))
+const epoch = () => (performance.timeOrigin + performance.now()) / 1000
 
 async function js(expression) {
   const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
@@ -133,7 +138,31 @@ if (DEVICE === "gamepad") {
       const b = () => ({ pressed: false, touched: false, value: 0 })
       window.__pad = { id: "Magnus test pad (STANDARD GAMEPAD)", index: 0, connected: true, mapping: "standard",
         axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, b), timestamp: 0, vibrationActuator: null }
-      navigator.getGamepads = () => [window.__pad, null, null, null]
+      // The stick follows a schedule set by the driver, read at whatever moment the game
+      // polls it, the way a real stick has a position between polls.
+      navigator.getGamepads = () => {
+        const p = window.__pad
+        const sch = window.__padSchedule
+        if (sch) {
+          const t = performance.now() - sch.t0
+          const s = sch.samples
+          const end = s[s.length - 1][0] - s[0][0]
+          if (t >= 0 && t <= end + 60) {
+            const tt = Math.min(end, t) + s[0][0]
+            let i = 1
+            while (i < s.length - 1 && s[i][0] < tt) i++
+            const a = s[i - 1], b = s[i]
+            const u = b[0] > a[0] ? Math.min(1, Math.max(0, (tt - a[0]) / (b[0] - a[0]))) : 1
+            const at = (k) => a[k] + (b[k] - a[k]) * u
+            p.axes[0] = at(1); p.axes[1] = at(2); p.buttons[6].value = at(3); p.buttons[7].value = at(4)
+          } else if (t > end + 60) {
+            p.axes[0] = 0; p.axes[1] = 0; p.buttons[6].value = 0; p.buttons[7].value = 0
+            window.__padSchedule = null
+          }
+          p.timestamp = performance.now()
+        }
+        return [p, null, null, null]
+      }
     })()`,
   })
 }
@@ -262,45 +291,44 @@ async function stroke(samples, device = DEVICE) {
   const u = padUnit()
   const o = origin()
   const px = (s) => ({ x: o.x + s[1] * u, y: o.y + s[2] * u })
-  const t0 = performance.now() + 20
   const s0 = samples[0][0]
   if (device === "gamepad") {
-    // The stick is the pad position, read once per frame by the game.
-    for (const s of samples) {
-      await until(t0 + s[0] - s0)
-      await js(`(() => { const p = window.__pad; p.axes[0] = ${s[1]}; p.axes[1] = ${s[2]}; p.buttons[6].value = ${s[3]}; p.buttons[7].value = ${s[4]}; p.timestamp = performance.now() })()`)
-    }
-    await sleep(60)
-    await js(`(() => { const p = window.__pad; p.axes[0] = 0; p.axes[1] = 0; p.buttons[6].value = 0; p.buttons[7].value = 0 })()`)
+    await js(`window.__padSchedule = { t0: performance.now() + 30, samples: ${JSON.stringify(samples)} }`)
+    const end = samples[samples.length - 1][0] - s0
+    await sleep(end + 200)
     return
   }
+  const t0 = performance.now() + 30
+  const e0 = epoch() + 0.03
+  const at = (s) => e0 + (s[0] - s0) / 1000
   if (device === "touch") {
-    const first = px(samples[0])
+    const tp = (p) => [{ x: p.x, y: p.y, id: 1, radiusX: 8, radiusY: 8, force: 1 }]
     await until(t0)
-    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: first.x, y: first.y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] })
+    fire("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: tp(px(samples[0])), timestamp: at(samples[0]) })
     for (const s of samples.slice(1)) {
       await until(t0 + s[0] - s0)
-      const p = px(s)
-      await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: p.x, y: p.y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] })
+      fire("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: tp(px(s)), timestamp: at(s) })
     }
-    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    const last = samples[samples.length - 1]
+    fire("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: at(last) + 0.001 })
+    await send("Runtime.evaluate", { expression: "0" })
     return
   }
   const first = px(samples[0])
-  await until(t0)
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: first.x, y: first.y, buttons: 0 })
-  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: first.x, y: first.y, button: "left", buttons: 1, clickCount: 1 })
+  await until(t0)
+  fire("Input.dispatchMouseEvent", { type: "mousePressed", x: first.x, y: first.y, button: "left", buttons: 1, clickCount: 1, timestamp: at(samples[0]) })
   let last = first
   for (const s of samples.slice(1)) {
     await until(t0 + s[0] - s0)
     last = px(s)
-    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: last.x, y: last.y, button: "left", buttons: 1 })
+    fire("Input.dispatchMouseEvent", { type: "mouseMoved", x: last.x, y: last.y, button: "left", buttons: 1, timestamp: at(s) })
   }
-  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: last.x, y: last.y, button: "left", buttons: 0, clickCount: 1 })
+  fire("Input.dispatchMouseEvent", { type: "mouseReleased", x: last.x, y: last.y, button: "left", buttons: 0, clickCount: 1, timestamp: at(samples[samples.length - 1]) + 0.001 })
+  await send("Runtime.evaluate", { expression: "0" })
 }
 
 const STATE = "window.__magnus && window.__magnus.state()"
-const phase = () => js(`(${STATE} || {}).phase`)
 
 async function open(q = "") {
   const sep = baseUrl.includes("?") ? "&" : "?"

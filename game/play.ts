@@ -109,6 +109,10 @@ export class Game {
     putt: boolean
     trace: Trace
     prepared: Prepared
+    /** Input time of the sample that crossed impact; latency runs from here to the first
+     * frame that draws the ball in flight. */
+    impactAt: number
+    shown: boolean
     latencyMs: number
     caddie: CaddieRead | null
   } | null = null
@@ -443,14 +447,13 @@ export class Game {
       return
     }
     const latencyMs = performance.now() - d.impactAt
-    this.latencies.push(latencyMs)
     this.lastTRound = tRound
     this.world!.roundT = tRound
     const [x, y, z] = r.prepared.start
     const putt = this.s.setup.club === "Putter"
     this.flight = {
       t: 0, lastT: 0, pending: false, p: new THREE.Vector3(x, y, z), v: new THREE.Vector3(), landed: putt, done: false, finishing: false,
-      putt, trace: d.trace, prepared: r.prepared, latencyMs, caddie: this.s.caddie,
+      putt, trace: d.trace, prepared: r.prepared, impactAt: d.impactAt, shown: false, latencyMs, caddie: this.s.caddie,
     }
     this.world!.tracer.clear()
     this.world!.aim.group.visible = false
@@ -459,7 +462,7 @@ export class Game {
       this.frame(false)
       this.world!.cutNow()
     }
-    this.set({ phase: "flight", stats: { ...this.s.stats, latencyMs } })
+    this.set({ phase: "flight" })
   }
 
   private stepFlight(dt: number) {
@@ -575,6 +578,12 @@ export class Game {
       world.ball.place(x, y, z, y, world.camera, world.canvas.clientHeight || 1)
     }
     world.frame(dt, now / 1000, true)
+    if (f && !f.shown) {
+      f.shown = true
+      f.latencyMs = performance.now() - f.impactAt
+      this.latencies.push(f.latencyMs)
+      this.set({ stats: { ...this.s.stats, latencyMs: Math.round(f.latencyMs * 10) / 10 } })
+    }
     if (this.liveDirty) {
       this.liveDirty = false
       this.set({ live: this.liveBuf.slice() })
