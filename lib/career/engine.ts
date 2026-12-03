@@ -664,3 +664,17 @@ export function rivals(c: Career, field: Golfer[], n = 5) {
     .sort((a, b) => b.k - a.k || a.g.id - b.g.id)
     .slice(0, n)
 }
+
+/** Pressure mode: holes 1–15 of a round come from your form, seeded; 16–18 from your hands.
+ * The round's score is this plus the strokes you actually took on the last three. */
+export function pressureBase(c: Career, key: string, round: number) {
+  const slot = calendar(c).find((s) => s.key === key)
+  if (!slot) throw new Error("That event isn't on this season's calendar.")
+  const me = meAsEntrant(c, [])
+  const mean = PAR + me.skill + (SETUP[slot.event.tier] ?? 0)
+  const z = gauss(c.seed, ME, c.season, slot.week, strHash(slot.event.id), round)
+  return Math.round((15 / 18) * (mean + me.spread * z))
+}
+
+/** The holes you play for one round of an event in a given mode. */
+export const holesFor = (mode: Mode) => (mode === "pressure" ? [16, 17, 18] : Array.from({ length: 18 }, (_, i) => i + 1))
