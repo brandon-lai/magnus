@@ -36,7 +36,11 @@ fn score_a(a: Aero) -> (f64, f64, f64, f64) {
     let d = pct(check_a(a, &TRACKMAN_2023_PGA[0]).carry_yd, TRACKMAN_2023_PGA[0].carry_yd).abs();
     let i7 = pct(check_a(a, &TRACKMAN_2023_PGA[8]).carry_yd, TRACKMAN_2023_PGA[8].carry_yd).abs();
     let wmax = if std::env::args().any(|a| a == "wmax") { 2.0 } else { 1.0 };
-    (wmax * c + 0.5 * (d + i7) + 0.1 * (mh + ml) + 0.25 * (rh + rl), c, rh, rl)
+    // Wind: the same ball has to behave in a breeze (calibration.rs, `wind_miss`).
+    let wind = 40.0 * cal::wind_miss(a);
+    // Shape guard (tests/calibration.rs holds apex and land angle within 7 %): keep a margin.
+    let shape = 4.0 * ((mh - 6.0).max(0.0) + (ml - 6.0).max(0.0));
+    (wmax * c + 0.5 * (d + i7) + 0.1 * (mh + ml) + 0.25 * (rh + rl) + wind + shape, c, rh, rl)
 }
 
 const NP: usize = 10;
@@ -50,6 +54,12 @@ fn bounds() -> &'static ([f64; NP], [f64; NP]) {
                 let v: f64 = v.parse().unwrap();
                 lo[8] = v;
                 hi[8] = v;
+            }
+            // Spin decay inside the 3–5 %/s radar range (Tavares et al. 1999): at 50 m/s,
+            // %/s = R1·V/r, so R1 between about 1.28e-5 and 2.13e-5.
+            if a == "decayrange" {
+                lo[8] = 1.28e-5;
+                hi[8] = 2.13e-5;
             }
             if let Some(v) = a.strip_prefix("wmin=") {
                 lo[4] = v.parse().unwrap();
@@ -223,6 +233,11 @@ fn table_a(a: Aero, title: &str) {
     }
     let (c, mh, ml, rh, rl) = metrics_a(a);
     println!("\nmax |carry| {c:.2}%  max |height| {mh:.2}% (rms {rh:.2}%)  max |land| {ml:.2}% (rms {rl:.2}%)");
+    println!("\n| Launch | Headwind, % carry per mph | Tailwind, % carry per mph |\n|---|---|---|");
+    for (name, b, l, s) in cal::WIND_LAUNCHES {
+        let (h, t) = cal::wind_response(a, b, l, s);
+        println!("| {name} ({b:.0} mph, {l:.1}°, {s:.0} rpm) | −{h:.2} | +{t:.2} |");
+    }
 }
 
 fn bisect<F: Fn(f64) -> f64>(f: F, mut lo: f64, mut hi: f64) -> f64 {

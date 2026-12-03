@@ -149,3 +149,68 @@ pub fn check_b(r: &TourRow) -> Measured {
 pub fn pct(measured: f64, target: f64) -> f64 {
     (measured - target) / target * 100.0
 }
+
+// ---- Wind response ---------------------------------------------------------------------
+
+/// Launches the wind check flies: three tour rows and three slower amateur deliveries
+/// (ball mph, launch °, spin rpm). The slower ones matter most: they spend the longest
+/// near the drag crisis, where a tailwind could otherwise rob lift instead of adding carry.
+pub const WIND_LAUNCHES: [(&str, f64, f64, f64); 6] = [
+    ("tour driver", 171.0, 10.4, 2545.0),
+    ("tour 7-iron", 123.0, 16.1, 7124.0),
+    ("tour pitching wedge", 104.0, 23.7, 9316.0),
+    ("amateur driver", 130.0, 13.0, 3000.0),
+    ("amateur 7-iron", 104.0, 19.0, 5800.0),
+    ("slow 7-iron", 95.0, 20.0, 5500.0),
+];
+
+/// Carry change per mph of uniform wind along the line, in percent of still-air carry.
+/// The coaching rule of thumb, which launch-monitor flight models reproduce: a headwind
+/// costs about 1 % of carry per mph and a tailwind gives back about half that (for
+/// example the wind charts at cubicalgolfer.com/golf-wind-adjustment-chart and
+/// shouldiplaygolf.com/how-much-does-wind-affect-a-golf-ball). The bands are generous on
+/// purpose: what they rule out is a tailwind that shortens a shot, or a headwind that
+/// barely matters.
+pub const HEAD_BAND: (f64, f64) = (0.6, 1.5);
+pub const TAIL_BAND: (f64, f64) = (0.3, 0.8);
+
+/// (headwind loss, tailwind gain), % of carry per mph, for a 10 mph wind.
+pub fn wind_response(aero: Aero, ball_mph: f64, launch_deg: f64, spin_rpm: f64) -> (f64, f64) {
+    let l = Launch::from_numbers(ball_mph * MPH, launch_deg, 0.0, spin_rpm, 0.0);
+    let model = FlightModel::new(aero, trackman_air());
+    let carry = |wind_mph: f64| {
+        let w = V3::new(wind_mph * MPH, 0.0, 0.0);
+        let air = |_t: f64, _p: V3| w;
+        let mut b = Body { p: V3::ZERO, v: l.v, w: l.w };
+        let mut n: u32 = 0;
+        loop {
+            let nb = model.step(&b, n as f64 * crate::flight::DT, crate::flight::DT, &air);
+            n += 1;
+            if nb.p.y < 0.0 && nb.v.y < 0.0 && n > 10 {
+                let f = b.p.y / (b.p.y - nb.p.y);
+                return b.p.x + (nb.p.x - b.p.x) * f;
+            }
+            if n > 30_000 {
+                return nb.p.x;
+            }
+            b = nb;
+        }
+    };
+    let c0 = carry(0.0);
+    let head = (c0 - carry(-10.0)) / c0 * 10.0;
+    let tail = (carry(10.0) - c0) / c0 * 10.0;
+    (head, tail)
+}
+
+/// Squared distance outside the bands, summed over `WIND_LAUNCHES`.
+pub fn wind_miss(aero: Aero) -> f64 {
+    let out = |v: f64, b: (f64, f64)| if v < b.0 { b.0 - v } else if v > b.1 { v - b.1 } else { 0.0 };
+    WIND_LAUNCHES
+        .iter()
+        .map(|&(_, b, l, s)| {
+            let (h, t) = wind_response(aero, b, l, s);
+            let (dh, dt) = (out(h, HEAD_BAND), out(t, TAIL_BAND));
+            dh * dh + dt * dt
+        })
+        .sum()
+}

@@ -2,7 +2,7 @@
 //! within 3 % of carry (Trackman 2023 PGA Tour averages; see src/calibration.rs).
 
 use magnus_sim::aero::Aero;
-use magnus_sim::calibration::{check_a, check_b, pct, TRACKMAN_2023_PGA};
+use magnus_sim::calibration::{check_a, check_b, pct, wind_response, HEAD_BAND, TAIL_BAND, TRACKMAN_2023_PGA, WIND_LAUNCHES};
 use magnus_sim::clubs::spec;
 
 const GATE: f64 = 3.0;
@@ -24,6 +24,23 @@ fn check_b_tour_delivery_ball_speed_and_carry_within_3pct() {
         let ec = pct(m.carry_yd, r.carry_yd);
         assert!(eb.abs() < GATE, "{}: ball {:.1} mph vs {} ({:+.2} %)", spec(r.club).name, m.ball_mph, r.ball_mph, eb);
         assert!(ec.abs() < GATE, "{}: carry {:.1} yd vs {} ({:+.2} %)", spec(r.club).name, m.carry_yd, r.carry_yd, ec);
+    }
+}
+
+#[test]
+fn wind_helps_and_hurts_the_way_golfers_know() {
+    // Every launch: a tailwind adds carry, a headwind costs more than a tailwind gives.
+    // Tour launches also sit inside the coaching bands. Slow amateur launches get less from
+    // a tailwind than the rule of thumb (they fly near the drag crisis, where losing
+    // airspeed costs lift), so they are held to the sign and the asymmetry only.
+    for &(name, ball, launch, spin) in WIND_LAUNCHES.iter() {
+        let (head, tail) = wind_response(Aero::TOUR_BALL, ball, launch, spin);
+        assert!(tail > 0.1, "{name}: a tailwind gives {tail:.2} % per mph");
+        assert!(head > tail, "{name}: headwind {head:.2} vs tailwind {tail:.2} % per mph");
+        if name.starts_with("tour") {
+            assert!(head >= HEAD_BAND.0 && head <= HEAD_BAND.1, "{name}: headwind {head:.2} % per mph");
+            assert!(tail >= TAIL_BAND.0 && tail <= TAIL_BAND.1, "{name}: tailwind {tail:.2} % per mph");
+        }
     }
 }
 

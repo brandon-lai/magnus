@@ -11,7 +11,10 @@
 //! - JSON floats parse with `float_roundtrip`, so text round-trips to the same bits.
 
 pub mod aero;
+pub mod api;
 pub mod atmos;
+pub mod bot;
+pub mod caddie;
 pub mod calibration;
 pub mod clubs;
 pub mod course;
@@ -21,11 +24,15 @@ pub mod ground;
 pub mod impact;
 pub mod lie;
 pub mod math;
+pub mod plausible;
 pub mod rng;
 pub mod round;
 pub mod shot;
 pub mod swing;
+pub mod weekly;
 pub mod wind;
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
 
 /// Bumped whenever a change can alter any simulated result. Ranked submissions carry it;
 /// the server refuses a trace made with a different simulation.

@@ -15,18 +15,18 @@ pub struct ClubFit {
 }
 
 pub const FIT_AERO: Aero = Aero {
-    cd1: 0.2696287514177641,
-    cd2: 0.23871397018546503,
-    cd3: -0.08534629753074141,
+    cd1: 0.2839514631124179,
+    cd2: 0.2521634947188395,
+    cd3: -0.08822704266351775,
     re_a1: 90000.0,
     re_a2: 200000.0,
-    cd_crisis: 0.06910071663512082,
-    re_crisis_lo: 69760.24140102422,
-    re_crisis_hi: 84760.2792706574,
-    cl: 0.48326483683278254,
-    cl_exp: 0.41598611967313986,
-    cl_crisis: 0.7988206318296498,
-    spin_decay: 1.4e-5,
+    cd_crisis: 0.2033147604128714,
+    re_crisis_lo: 67880.82506299546,
+    re_crisis_hi: 76300.99181105036,
+    cl: 0.4903957112867347,
+    cl_exp: 0.40785088362171706,
+    cl_crisis: 0.2361255896526196,
+    spin_decay: 1.4704183467782592e-5,
 };
 
 /// Tangential restitution e_t against spin loft (degrees): solved at the driver and the

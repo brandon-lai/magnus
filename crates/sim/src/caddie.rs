@@ -1,0 +1,248 @@
+//! The caddie: rules and the sim, never a model. For each club in the bag it flies the
+//! golfer's stock full swing, from this lie, in today's air and today's mean wind, to the
+//! height of the target, and compares that with the same swing in still air on the flat.
+//! "Plays like" is the still-air distance that would carry the same as today's shot.
+
+use crate::aero::Aero;
+use crate::atmos::Air;
+use crate::clubs::{spec, ClubId, Family, STANDARD_BAG};
+use crate::course::{Hole, P2};
+use crate::flight::{Body as Ball3, FlightModel, DT};
+use crate::impact::impact_with;
+use crate::lie::{Lie, Stance};
+use crate::math::{cos, hypot2, sin, V3};
+use crate::round::{aim_vec, heading, tee_height, Conditions, Player};
+use crate::shot::to_world;
+use crate::swing::{deliver, ideal_tempo, reference_speed, Analysis, Device, Setup};
+use crate::wind::Wind;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClubRead {
+    pub club: ClubId,
+    /// Stock carry in still air on the flat, m.
+    pub still_m: f64,
+    /// Stock carry today, to the target's height, along the line; None if it cannot get up
+    /// there.
+    pub today_m: Option<f64>,
+    /// Sideways drift of that carry from the wind, m (+ right of the line).
+    pub drift_m: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Read {
+    pub distance_m: f64,
+    /// Target height above the ball, m.
+    pub elevation_m: f64,
+    /// Mean wind at 10 m, m/s.
+    pub wind_ms: f64,
+    /// Wind component against the shot (+ into the face), m/s.
+    pub head_ms: f64,
+    /// Wind component across the shot (+ blowing left to right), m/s.
+    pub cross_ms: f64,
+    pub plays_like_m: f64,
+    pub clubs: Vec<ClubRead>,
+    pub suggest: ClubId,
+    pub lie: Lie,
+    pub stance: Stance,
+    /// The caddie's line, in words.
+    pub line: String,
+}
+
+/// A stock full swing: full length, the club's ideal tempo, straight, centred, committed.
+pub fn stock_analysis(club: ClubId) -> Analysis {
+    let speed = reference_speed(Device::Mouse);
+    let down = 260.0;
+    Analysis {
+        fault: None,
+        backswing: 1.0,
+        back_ms: down * ideal_tempo(club),
+        down_ms: down,
+        tempo: ideal_tempo(club),
+        start_ms: 0.0,
+        top_ms: down * ideal_tempo(club),
+        impact_ms: down * (1.0 + ideal_tempo(club)),
+        speed,
+        peak: speed,
+        decel: 0.0,
+        follow: 0.6,
+        dir_deg: 0.0,
+        x_offset: 0.0,
+        lt: 0.0,
+        rt: 0.0,
+    }
+}
+
+/// Fly a launch until it comes down through height `h` above the start; returns the carry
+/// along `aim` and the drift across it.
+fn fly_to(model: &FlightModel, wind: &Wind, start: Ball3, aim: f64, h: f64) -> Option<(f64, f64)> {
+    let w = *wind;
+    let air = |_t: f64, p: V3| w.at(0.0, p.y.max(0.0) + 0.1);
+    let mut b = start;
+    let mut t = 0.0;
+    let mut n: u32 = 0;
+    let mut apex = 0.0f64;
+    loop {
+        let nb = model.step(&b, t, DT, &air);
+        n += 1;
+        t = n as f64 * DT;
+        apex = apex.max(nb.p.y);
+        if nb.v.y < 0.0 && nb.p.y < h {
+            if apex < h {
+                return None;
+            }
+            let f = (b.p.y - h) / (b.p.y - nb.p.y);
+            let p = b.p + (nb.p - b.p) * f;
+            let along = p.x * cos(aim) + p.z * sin(aim);
+            let across = -p.x * sin(aim) + p.z * cos(aim);
+            return Some((along, across));
+        }
+        if n > 30_000 {
+            return None;
+        }
+        b = nb;
+    }
+}
+
+/// Read a shot from `ball` to `target`.
+pub fn read(hole: &Hole, cond: &Conditions, player: &Player, ball: P2, lie: Lie, target: P2, bag: &[ClubId]) -> Read {
+    let aim = heading(ball, target);
+    let distance = hypot2(target[0] - ball[0], target[1] - ball[1]);
+    let elevation = hole.height(target[0], target[1]) - hole.height(ball[0], ball[1]);
+    let grad = if lie == Lie::Tee { [0.0, 0.0] } else { hole.grad(ball[0], ball[1]) };
+    let stance = Stance::from_grad(grad, aim_vec(aim), player.left_handed);
+    let still = FlightModel::new(Aero::TOUR_BALL, Air::from_weather(&crate::atmos::Weather::default()));
+    let today = FlightModel::new(Aero::TOUR_BALL, Air::from_weather(&cond.weather));
+    let mean = Wind { gustiness: 0.0, ..cond.wind };
+    let bag: Vec<ClubId> = if bag.is_empty() { STANDARD_BAG.to_vec() } else { bag.to_vec() };
+    let mut clubs = Vec::new();
+    for &c in &bag {
+        if spec(c).family == Family::Putter {
+            continue;
+        }
+        // Nobody hits driver off the deck on the caddie's advice.
+        if c == ClubId::Driver && lie != Lie::Tee {
+            continue;
+        }
+        let a = stock_analysis(c);
+        let setup = Setup::standard(c);
+        let d = deliver(&a, Device::Mouse, &setup, &player.body, lie, &stance, 0.0, 0);
+        let club = player.kit.club(c, player.body.driver_mph);
+        let mut l = impact_with(&club, &d.delivery, &d.contact);
+        if player.left_handed {
+            l = l.mirrored();
+        }
+        let (v, w) = to_world(&l, aim);
+        let th = if lie == Lie::Tee { tee_height(c) } else { 0.0 };
+        let start = Ball3 { p: V3::new(0.0, th, 0.0), v, w };
+        let still_m = fly_to(&still, &Wind::CALM, start, aim, 0.0).map(|x| x.0).unwrap_or(0.0);
+        let t = fly_to(&today, &mean, start, aim, elevation);
+        clubs.push(ClubRead { club: c, still_m, today_m: t.map(|x| x.0), drift_m: t.map(|x| x.1).unwrap_or(0.0) });
+    }
+    // The club whose carry today is nearest the distance, preferring one that gets there.
+    let mut best = clubs.first().map(|c| c.club).unwrap_or(ClubId::Iron7);
+    let mut err = f64::MAX;
+    for c in &clubs {
+        if let Some(t) = c.today_m {
+            let e = if t >= distance { t - distance } else { 1.5 * (distance - t) };
+            if e < err {
+                err = e;
+                best = c.club;
+            }
+        }
+    }
+    let pick = clubs.iter().find(|c| c.club == best).copied();
+    let plays_like = match pick {
+        Some(ClubRead { still_m, today_m: Some(t), .. }) if t > 1.0 => distance * still_m / t,
+        _ => distance,
+    };
+    let wt = cond.wind.toward;
+    let head = -mean.speed10 * cos(wt - aim);
+    let cross = mean.speed10 * sin(wt - aim);
+    let line = caddie_line(distance, plays_like, head, cross, best, lie, &stance, pick.map(|p| p.drift_m).unwrap_or(0.0));
+    Read { distance_m: distance, elevation_m: elevation, wind_ms: mean.speed10, head_ms: head, cross_ms: cross, plays_like_m: plays_like, clubs, suggest: best, lie, stance, line }
+}
+
+fn caddie_line(d: f64, plays: f64, head: f64, cross: f64, club: ClubId, lie: Lie, st: &Stance, drift: f64) -> String {
+    let yd = |m: f64| (m / crate::calibration::YD).round() as i64;
+    let mut s = format!("{} to the pin", yd(d));
+    let diff = yd(plays) - yd(d);
+    if diff.abs() >= 2 {
+        s.push_str(&format!(", plays {}", yd(plays)));
+    }
+    let wind = if head > 1.0 {
+        "into the wind"
+    } else if head < -1.0 {
+        "downwind"
+    } else {
+        ""
+    };
+    if !wind.is_empty() {
+        s.push_str(&format!(", {wind}"));
+    }
+    if drift.abs() > 3.0 {
+        let side = if drift > 0.0 { "right" } else { "left" };
+        let push = if cross > 0.0 { "left to right" } else { "right to left" };
+        s.push_str(&format!(". Wind {push}: it'll move about {} yards {side}", yd(drift.abs())));
+    }
+    s.push_str(&format!(". {}.", spec(club).name));
+    match lie {
+        Lie::Rough | Lie::RoughDown | Lie::DeepRough => s.push_str(" Grass behind it: less spin, it'll come out hot and run."),
+        Lie::Fluffy => s.push_str(" Sitting up: don't go under it."),
+        Lie::FriedEgg | Lie::BunkerBuried => s.push_str(" Plugged: steep, and it'll come out with no spin."),
+        Lie::Hardpan => s.push_str(" Hardpan: pick it clean."),
+        Lie::Divot => s.push_str(" In a divot: ball back, hit down."),
+        _ => {}
+    }
+    let stance = st.label();
+    if stance != "flat" {
+        s.push_str(&format!(" Stance: {stance}."));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::course::HoleSpec;
+    use crate::round::Kit;
+    use crate::swing::Body;
+
+    fn flat() -> Hole {
+        let spec: HoleSpec = serde_json::from_str(
+            r#"{"number": 1, "par": 4, "tees": [{"c": [0, 0], "elev": 0}],
+                "green": {"c": [380, 0], "rx": 16, "rz": 13, "elev": 0},
+                "pins": [[0, 0], [0, 0], [0, 0], [0, 0]],
+                "fairways": [{"spine": [[30, 0], [330, 0]], "width": [34, 30]}],
+                "base": {"elev": 0},
+                "bounds": [[-60, -120], [460, -120], [460, 120], [-60, 120]]}"#,
+        )
+        .unwrap();
+        Hole::new(&spec, crate::course::Surface::DeepRough, 1)
+    }
+
+    fn cond(speed: f64, toward: f64) -> Conditions {
+        Conditions { weather: Default::default(), wind: Wind { speed10: speed, toward, gustiness: 0.3, seed: 1 }, firm: 0.4, stimp: 11.0, day: 0 }
+    }
+
+    #[test]
+    fn into_the_wind_plays_longer_and_downwind_shorter() {
+        let h = flat();
+        let p = Player { body: Body { driver_mph: 105.0, composure: 0.5 }, kit: Kit::FITTED, left_handed: false };
+        let calm = read(&h, &cond(0.0, 0.0), &p, [230.0, 0.0], Lie::Fairway, [380.0, 0.0], &[]);
+        assert!((calm.plays_like_m - calm.distance_m).abs() < 3.0, "{calm:?}");
+        // Shot goes +x; wind blowing toward −x is into the face.
+        let into = read(&h, &cond(7.0, core::f64::consts::PI), &p, [230.0, 0.0], Lie::Fairway, [380.0, 0.0], &[]);
+        let down = read(&h, &cond(7.0, 0.0), &p, [230.0, 0.0], Lie::Fairway, [380.0, 0.0], &[]);
+        for c in &into.clubs {
+            let k = calm.clubs.iter().find(|x| x.club == c.club).unwrap();
+            let d = down.clubs.iter().find(|x| x.club == c.club).unwrap();
+            eprintln!("{:?} still {:.1} calm-today {:?} into-today {:?} down {:?}", c.club, c.still_m, k.today_m, c.today_m, d.today_m);
+        }
+        eprintln!("suggest calm {:?} into {:?} down {:?} {}", calm.suggest, into.suggest, down.suggest, down.plays_like_m);
+        assert!(into.head_ms > 6.0 && into.plays_like_m > calm.plays_like_m + 8.0, "{} {}", into.plays_like_m, calm.plays_like_m);
+        assert!(down.plays_like_m < calm.plays_like_m - 4.0, "{} {}", down.plays_like_m, calm.plays_like_m);
+        assert!(spec(into.suggest).loft_deg < spec(calm.suggest).loft_deg, "more club into the wind");
+        assert!(into.line.contains("into the wind"), "{}", into.line);
+    }
+}

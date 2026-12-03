@@ -152,6 +152,18 @@ impl Analysis {
     }
 }
 
+/// How long after impact a trace must run before the swing can be read, ms: the velocity
+/// fit at the ball looks 15 ms past it, and the gamepad's push-through check 30 ms. The
+/// client sends the trace (and launches the ball) as soon as this much has been recorded,
+/// so it is the floor of the input-to-launch latency.
+pub fn read_after_impact_ms(d: Device) -> f64 {
+    match d {
+        Device::Gamepad => FOLLOW_MS,
+        _ => 15.0,
+    }
+}
+const FOLLOW_MS: f64 = 30.0;
+
 /// Least-squares velocity (units per second) of x and y over samples whose time lies in
 /// [t0, t1]; widened to at least three samples around `centre` if the window is sparse.
 fn fit_velocity(s: &[Sample], t0: f64, t1: f64, centre: usize) -> (f64, f64) {
@@ -290,16 +302,19 @@ pub fn analyze(trace: &Trace, mirror: bool) -> Analysis {
         }
     }
     let mut decel = if peak > 0.0 { clamp(1.0 - speed / peak, 0.0, 0.9) } else { 0.0 };
+    // How far the stroke carried on past the ball in the window the launch waits for.
     let mut follow = 0.0f64;
     for p in &s[k..] {
-        if p.t > t_imp + 250.0 {
+        if p.t > t_imp + FOLLOW_MS {
             break;
         }
         follow = follow.max(-p.y);
     }
-    // A thumb stick let go springs back to centre by itself: fast, but nobody swung it.
-    // Without a push on through, it is read as quitting on the shot.
-    if trace.device == Device::Gamepad && follow < 0.15 {
+    // A thumb stick let go springs back to centre by itself and stops there: fast, but
+    // nobody swung it. A real push carries on through centre (a 14 u/s push is 0.4 past it
+    // 30 ms later). Without that, a fast stroke is read as quitting on the shot. Slow
+    // strokes (putts) are exempt: a released spring is never slow.
+    if trace.device == Device::Gamepad && speed > 3.0 && follow < 0.1 {
         decel = decel.max(0.5);
     }
 
