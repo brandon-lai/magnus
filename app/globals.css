@@ -2,128 +2,307 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Magnus has one colour scheme, dark (DESIGN.md, "the scene sentence"). <html> always
+   carries data-theme="dark", so shadcn's dark: variants resolve the same on every device
+   instead of following the OS setting. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@theme {
+  /* The 1.25 scale from a 16px body (DESIGN.md, Typography). Tailwind's text-sm is mapped
+     to the body size on purpose: UI text is never under 16px; labels use text-xs. */
+  --text-xs: 0.8rem;
+  --text-xs--line-height: 1.35;
+  --text-sm: 1rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.3;
+  --text-xl: 1.5625rem;
+  --text-xl--line-height: 1.2;
+  --text-2xl: 1.953rem;
+  --text-2xl--line-height: 1.15;
+  --text-3xl: 2.441rem;
+  --text-3xl--line-height: 1.08;
+  --text-4xl: 3.052rem;
+  --text-4xl--line-height: 1.05;
+
+  /* Concentric radii: 4 chips and score marks, 6 buttons and inputs, 8 plates, 12 raised. */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 20px;
+  --radius-4xl: 9999px;
+}
 
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: var(--font-sans);
-    --color-sidebar-ring: var(--sidebar-ring);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-    --color-sidebar-primary: var(--sidebar-primary);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar: var(--sidebar);
-    --color-chart-5: var(--chart-5);
-    --color-chart-4: var(--chart-4);
-    --color-chart-3: var(--chart-3);
-    --color-chart-2: var(--chart-2);
-    --color-chart-1: var(--chart-1);
-    --color-ring: var(--ring);
-    --color-input: var(--input);
-    --color-border: var(--border);
-    --color-destructive: var(--destructive);
-    --color-accent-foreground: var(--accent-foreground);
-    --color-accent: var(--accent);
-    --color-muted-foreground: var(--muted-foreground);
-    --color-muted: var(--muted);
-    --color-secondary-foreground: var(--secondary-foreground);
-    --color-secondary: var(--secondary);
-    --color-primary-foreground: var(--primary-foreground);
-    --color-primary: var(--primary);
-    --color-popover-foreground: var(--popover-foreground);
-    --color-popover: var(--popover);
-    --color-card-foreground: var(--card-foreground);
-    --color-card: var(--card);
-    --color-foreground: var(--foreground);
-    --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-scrim: var(--scrim);
+  --color-hud: var(--hud);
+  --color-hud-raised: var(--hud-raised);
+  --color-score-under: var(--score-under);
+  --color-score-under-subtle: var(--score-under-subtle);
+  --color-tracer: var(--tracer);
+  --color-tracer-core: var(--tracer-core);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --shadow-border: var(--shadow-border);
+  --shadow-border-hover: var(--shadow-border-hover);
+  --shadow-float: var(--shadow-float);
+
+  --ease-out: var(--ease-out);
+  --ease-in-out: var(--ease-in-out);
+  --ease-drawer: var(--ease-drawer);
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
-}
+  color-scheme: dark;
 
-.dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+  /* Primitives: generated by scripts/palette.mjs (culori, OKLCH, clamped to sRGB).
+     Components never reference these; they use the roles below. */
+  --graphite-50: oklch(0.965 0.0049 70);
+  --graphite-100: oklch(0.93 0.0057 70);
+  --graphite-200: oklch(0.865 0.0072 70);
+  --graphite-300: oklch(0.78 0.0089 70);
+  --graphite-400: oklch(0.69 0.0103 70);
+  --graphite-500: oklch(0.6 0.0109 70);
+  --graphite-600: oklch(0.5 0.0108 70);
+  --graphite-700: oklch(0.415 0.0101 70);
+  --graphite-750: oklch(0.355 0.0092 70);
+  --graphite-800: oklch(0.31 0.0084 70);
+  --graphite-850: oklch(0.27 0.0076 70);
+  --graphite-900: oklch(0.235 0.0068 70);
+  --graphite-925: oklch(0.205 0.0061 70);
+  --graphite-950: oklch(0.175 0.0054 70);
+  --red-100: oklch(0.93 0.035 27);
+  --red-200: oklch(0.865 0.0725 27);
+  --red-300: oklch(0.79 0.12 27);
+  --red-400: oklch(0.72 0.165 27);
+  --red-500: oklch(0.645 0.205 27);
+  --red-600: oklch(0.575 0.21 27);
+  --red-700: oklch(0.495 0.18 27);
+  --red-800: oklch(0.405 0.14 27);
+  --red-900: oklch(0.31 0.095 27);
+  --red-950: oklch(0.245 0.06 27);
+
+  /* Roles (measured pairs in DESIGN.md, Colors). */
+  --background: var(--graphite-950);
+  --foreground: var(--graphite-50);
+  --card: var(--graphite-925);
+  --card-foreground: var(--graphite-50);
+  --popover: var(--graphite-900);
+  --popover-foreground: var(--graphite-50);
+  --primary: var(--graphite-50);
+  --primary-foreground: var(--graphite-950);
+  --primary-hover: var(--graphite-200);
+  --secondary: var(--graphite-850);
+  --secondary-foreground: var(--graphite-50);
+  --secondary-hover: var(--graphite-800);
+  --muted: var(--graphite-900);
+  --muted-foreground: var(--graphite-300);
+  --accent: var(--graphite-850);
+  --accent-foreground: var(--graphite-50);
+  /* Red means under par in golf, so an error is never red here: it is chalk, an icon and words. */
+  --destructive: var(--graphite-100);
+  --border: var(--graphite-800);
+  --input: var(--graphite-500);
+  --ring: var(--graphite-50);
+  --hud: var(--graphite-925);
+  --hud-raised: var(--graphite-900);
+  --score-under: var(--red-400);
+  --score-under-subtle: var(--red-950);
+  --tracer: var(--red-500);
+  --tracer-core: var(--red-200);
+  --selection: var(--graphite-700);
+  --selection-foreground: var(--graphite-50);
+  --scrollbar-thumb: var(--graphite-700);
+  --scrollbar-track: var(--graphite-925);
+  --scrim: oklch(0.12 0.005 70 / 0.62);
+  --chart-1: var(--graphite-50);
+  --chart-2: var(--red-400);
+  --chart-3: var(--graphite-400);
+  --chart-4: var(--red-200);
+  --chart-5: var(--graphite-500);
+
+  --radius: 0.375rem;
+
+  /* Depth on dark: depth shadows vanish, so a chalk ring over a transparent border. */
+  --shadow-border: 0 0 0 1px oklch(1 0 0 / 0.08);
+  --shadow-border-hover: 0 0 0 1px oklch(1 0 0 / 0.13);
+  --shadow-float: 0 0 0 1px oklch(1 0 0 / 0.08), 0 20px 50px oklch(0.08 0.005 70 / 0.55),
+    0 5px 14px oklch(0.08 0.005 70 / 0.4);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+  --dur-slow: 300ms;
+
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
-    }
-  body {
-    @apply bg-background text-foreground;
-    }
+    @apply border-border;
+    outline-color: var(--ring);
+  }
   html {
     @apply font-sans;
-    }
+    overflow-x: clip;
+    font-synthesis: none;
+    -webkit-text-size-adjust: 100%;
+    accent-color: var(--primary);
+    caret-color: var(--foreground);
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    scrollbar-width: thin;
+  }
+  body {
+    @apply bg-background text-foreground;
+    overflow-x: clip;
+  }
+  ::selection {
+    background-color: var(--selection);
+    color: var(--selection-foreground);
+  }
+  a {
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 1px;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+  p,
+  li,
+  dd {
+    text-wrap: pretty;
+  }
+  /* One focus ring everywhere: 2px chalk, 2px out, instant (never animated). */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  button,
+  a,
+  label,
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="option"],
+  [role="menuitem"] {
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Lucide strokes track the text weight: 1.5px beside body text, 2px beside bold labels. */
+  svg.lucide {
+    stroke-width: 1.5;
+  }
+  svg.lucide * {
+    vector-effect: non-scaling-stroke;
+  }
+  :where(.font-bold, [data-slot="button"], [data-slot="badge"], [data-slot="tabs-trigger"])
+    > svg.lucide {
+    stroke-width: 2;
+  }
+}
+
+/* Broadcast widths. Variable axes do not inherit from font-weight, so width is set here. */
+@utility wide {
+  font-variation-settings: "wdth" 125;
+}
+@utility semiwide {
+  font-variation-settings: "wdth" 112;
+}
+@utility nums {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* A 44px hit area, centred, for controls drawn smaller than that. */
+@utility hit-44 {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    translate: -50% -50%;
+  }
+}
+
+/* An opaque broadcast plate (DESIGN.md, Elevation & Depth). */
+@utility plate {
+  background-color: var(--hud);
+  color: var(--foreground);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-border);
+}
+@utility plate-raised {
+  background-color: var(--hud-raised);
+  color: var(--foreground);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+}
+
+/* Plates enter like lower thirds: opacity for everyone; rise and blur only when motion is
+   welcome. The hidden state lives only in the from-keyframe, so content is visible if the
+   animation never runs. Stagger with style={{"--stagger": n}}, 100ms apart. */
+@keyframes plate-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes plate-rise {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+    filter: blur(4px);
+  }
+}
+@utility enter {
+  animation: plate-fade var(--dur-slow) var(--ease-out) both;
+  animation-delay: calc(var(--stagger, 0) * 100ms);
+  @media (prefers-reduced-motion: no-preference) {
+    animation-name: plate-rise;
+  }
 }

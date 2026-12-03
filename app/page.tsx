@@ -1,19 +1,27 @@
-import { Button } from "@/components/ui/button"
+import Link from "next/link"
 
-export default function Page() {
+import { buttonVariants } from "@/components/ui/button"
+
+export default function Home() {
   return (
-    <div className="flex min-h-svh p-6">
-      <div className="flex max-w-md min-w-0 flex-col gap-4 text-sm leading-loose">
-        <div>
-          <h1 className="font-medium">Project ready!</h1>
-          <p>You may now add components and start building.</p>
-          <p>We&apos;ve already added the button component for you.</p>
-          <Button className="mt-2">Button</Button>
+    <main className="grid min-h-dvh place-items-center p-6">
+      <div className="plate-raised enter grid w-full max-w-md gap-6 p-6">
+        <div className="grid gap-2">
+          <h1 className="wide text-4xl font-bold">Magnus</h1>
+          <p className="text-muted-foreground">
+            Your hands are the skill. Read the lie, set your feet, and make a swing whose tempo
+            and path decide the shot.
+          </p>
         </div>
-        <div className="font-mono text-xs text-muted-foreground">
-          (Press <kbd>d</kbd> to toggle dark mode)
-        </div>
+        <nav aria-label="Play" className="grid gap-3">
+          <Link href="/play" className={buttonVariants({ size: "lg" })}>
+            Tee off
+          </Link>
+          <Link href="/career" className={buttonVariants({ variant: "secondary", size: "lg" })}>
+            Career
+          </Link>
+        </nav>
       </div>
-    </div>
+    </main>
   )
 }
