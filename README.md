@@ -36,6 +36,10 @@ The Rust toolchain is pinned in `rust-toolchain.toml` (stable 1.100.1, wasm32-un
 - `game/`: the browser side, with the sim worker and client, swing input, conditions, the renderer (`game/render`) and the `Game` controller (`play.ts`).
 - `components/game`: the HUD (readout, strobe, setup, scorecard and menu).
 - `scripts/drive.mjs`: a CDP driver that plays the game with real input events, for verification and recordings.
+- `app/api`: the server, which runs the same `public/sim/magnus_sim.wasm` in Node (bundled through `outputFileTracingIncludes`).
+  - `GET /api/weekly` returns this week's event from the server's UTC clock.
+  - `POST /api/verify` takes `{trace, claimed, fingerprint}`, re-simulates every swing and returns the score the swings produce. It answers 200 when the round checks out, and 422 with reasons when the card, the shots, the week or the plausibility check fails. A round finished up to a day after the week rolls over still counts for its week.
+  - `/api/leaderboard` refuses with 503 and a plain message while there's no database (`lib/db.ts`, `hasDatabase`).
 
 ## Decisions
 
