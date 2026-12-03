@@ -40,7 +40,7 @@ export type Setup = {
 export type Weather = { temp_c: number; altitude_m: number; humidity: number }
 export type Wind = { speed10: number; toward: number; gustiness: number; seed: number }
 export type Conditions = { weather: Weather; wind: Wind; firm: number; stimp: number; day: number }
-export type Body = { driver_mph: number; composure: number }
+export type Body = { driver_mph: number; composure: number; fatigue?: number }
 export type Player = { body: Body; kit: { fit: number }; left_handed: boolean }
 
 export type Ball = { p: P2; lie: Lie; surface: Surface }

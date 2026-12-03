@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn into_the_wind_plays_longer_and_downwind_shorter() {
         let h = flat();
-        let p = Player { body: Body { driver_mph: 105.0, composure: 0.5 }, kit: Kit::FITTED, left_handed: false };
+        let p = Player { body: Body { driver_mph: 105.0, composure: 0.5, fatigue: 0.0 }, kit: Kit::FITTED, left_handed: false };
         let calm = read(&h, &cond(0.0, 0.0), &p, [230.0, 0.0], Lie::Fairway, [380.0, 0.0], &[]);
         assert!((calm.plays_like_m - calm.distance_m).abs() < 3.0, "{calm:?}");
         // Shot goes +x; wind blowing toward −x is into the face.

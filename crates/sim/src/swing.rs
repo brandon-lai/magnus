@@ -401,6 +401,10 @@ pub struct Body {
     /// 0..1: experience of playing in contention. Shrinks the pressure wobble.
     #[serde(default)]
     pub composure: f64,
+    /// 0..1: weeks of competition without a rest. Widens the same tempo wobble, on every
+    /// swing, and never touches speed or accuracy (the ruleset's fatigue rule).
+    #[serde(default)]
+    pub fatigue: f64,
 }
 
 /// The ideal tempo ratio (Tour Tempo).
@@ -427,6 +431,9 @@ pub const TEMPO_FACE_DEG: f64 = 12.0;
 pub const PRESSURE_SIGMA: f64 = 0.15;
 /// Composure removes up to this share of the wobble.
 pub const COMPOSURE_CUT: f64 = 0.75;
+/// Full fatigue adds this much wobble (as a share of full pressure) to every swing. Ours:
+/// a tired golfer's tempo wanders about half as much as a nervous one's.
+pub const FATIGUE_TEMPO: f64 = 0.5;
 
 /// Where each part of the delivery came from: the readout and the coach read this.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -505,8 +512,12 @@ pub fn deliver(a: &Analysis, device: Device, setup: &Setup, body: &Body, lie: Li
     let le = effect(lie);
     let mut p = Breakdown::default();
 
-    // Pressure: a seeded wobble on tempo, smaller with composure and a wider base.
-    let sigma = PRESSURE_SIGMA * clamp(pressure, 0.0, 1.0) * (1.0 - COMPOSURE_CUT * clamp(body.composure, 0.0, 1.0)) * (1.0 - 0.06 * clamp(setup.stance_width, -2.0, 2.0));
+    // Pressure: a seeded wobble on tempo, smaller with composure and a wider base. Fatigue
+    // adds its own term. The pressure product keeps its original order and the fatigue term
+    // is exactly 0.0 when rested, so older traces replay to the same bits.
+    let stance_k = 1.0 - 0.06 * clamp(setup.stance_width, -2.0, 2.0);
+    let sigma = PRESSURE_SIGMA * clamp(pressure, 0.0, 1.0) * (1.0 - COMPOSURE_CUT * clamp(body.composure, 0.0, 1.0)) * stance_k
+        + PRESSURE_SIGMA * FATIGUE_TEMPO * clamp(body.fatigue, 0.0, 1.0) * stance_k;
     let wobble = if sigma > 0.0 { sigma * Rng::new(seed).normal() } else { 0.0 };
     p.pressure_tempo = wobble;
     let l = ln(a.tempo.max(0.05) / ideal_tempo(club)) + wobble;
@@ -698,7 +709,7 @@ mod tests {
     use crate::impact::impact;
 
     fn body() -> Body {
-        Body { driver_mph: 113.0, composure: 0.0 }
+        Body { driver_mph: 113.0, composure: 0.0, fatigue: 0.0 }
     }
 
     fn launch_of(t: &Trace, setup: &Setup) -> (Analysis, Delivered, crate::impact::Launch) {
@@ -831,8 +842,8 @@ mod tests {
         let mut sd_raw = 0.0;
         let mut sd_calm = 0.0;
         for seed in 0..200u64 {
-            let nervy = deliver(&a, Device::Mouse, &s, &Body { driver_mph: 113.0, composure: 0.0 }, Lie::Fairway, &Stance::default(), 1.0, seed);
-            let calm = deliver(&a, Device::Mouse, &s, &Body { driver_mph: 113.0, composure: 1.0 }, Lie::Fairway, &Stance::default(), 1.0, seed);
+            let nervy = deliver(&a, Device::Mouse, &s, &Body { driver_mph: 113.0, composure: 0.0, fatigue: 0.0 }, Lie::Fairway, &Stance::default(), 1.0, seed);
+            let calm = deliver(&a, Device::Mouse, &s, &Body { driver_mph: 113.0, composure: 1.0, fatigue: 0.0 }, Lie::Fairway, &Stance::default(), 1.0, seed);
             sd_raw += nervy.parts.pressure_tempo * nervy.parts.pressure_tempo;
             sd_calm += calm.parts.pressure_tempo * calm.parts.pressure_tempo;
         }
@@ -842,5 +853,16 @@ mod tests {
         assert!(c < 0.4 * r);
         let still = deliver(&a, Device::Mouse, &s, &body(), Lie::Fairway, &Stance::default(), 0.0, 5);
         assert_eq!(still.parts.pressure_tempo, 0.0);
+    }
+
+    #[test]
+    fn fatigue_wobbles_tempo_with_no_pressure_at_all() {
+        let a = analyze(&synth_trace(Device::Mouse, 1.0, 900.0, 300.0, 0.0, 0.0, 0.6, 8.0, 0.0, 1), false);
+        let s = Setup::standard(ClubId::Iron7);
+        let tired = Body { driver_mph: 113.0, composure: 1.0, fatigue: 1.0 };
+        let sd = sqrt((0..200u64).map(|seed| crate::math::sq(deliver(&a, Device::Mouse, &s, &tired, Lie::Fairway, &Stance::default(), 0.0, seed).parts.pressure_tempo)).sum::<f64>() / 200.0);
+        assert!((sd - PRESSURE_SIGMA * FATIGUE_TEMPO).abs() < 0.015, "{sd}");
+        let fresh = deliver(&a, Device::Mouse, &s, &body(), Lie::Fairway, &Stance::default(), 0.0, 5);
+        assert_eq!(fresh.parts.pressure_tempo, 0.0);
     }
 }

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// The event golfer: a strong amateur's speed (105 mph driver, about a scratch player's,
 /// from Trackman's published amateur averages by handicap) with fitted clubs.
-pub const EVENT_PLAYER: Player = Player { body: Body { driver_mph: 105.0, composure: 1.0 }, kit: Kit::FITTED, left_handed: false };
+pub const EVENT_PLAYER: Player = Player { body: Body { driver_mph: 105.0, composure: 1.0, fatigue: 0.0 }, kit: Kit::FITTED, left_handed: false };
 
 /// The tee the weekly event plays from.
 pub const EVENT_TEE: &str = "medal";

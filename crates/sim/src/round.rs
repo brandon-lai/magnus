@@ -516,7 +516,7 @@ mod tests {
     }
 
     fn player() -> Player {
-        Player { body: Body { driver_mph: 113.0, composure: 1.0 }, kit: Kit::FITTED, left_handed: false }
+        Player { body: Body { driver_mph: 113.0, composure: 1.0, fatigue: 0.0 }, kit: Kit::FITTED, left_handed: false }
     }
 
     fn input(club: ClubId, b: f64, down_ms: f64, dir: f64, aim: f64, seed: u64) -> ShotInput {
@@ -597,7 +597,7 @@ mod tests {
         let h = hole();
         // Aimed 12° right, clear of the creek.
         let aim = crate::math::rad(12.0);
-        let junior = |kit: Kit| Player { body: Body { driver_mph: 95.0, composure: 1.0 }, kit, left_handed: false };
+        let junior = |kit: Kit| Player { body: Body { driver_mph: 95.0, composure: 1.0, fatigue: 0.0 }, kit, left_handed: false };
         let carry = |p: Player, i: &ShotInput| {
             let mut st = HoleState::start(&h, None);
             play(&h, &cond(), &p, &mut st, i, 5)
