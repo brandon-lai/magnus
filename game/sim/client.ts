@@ -1,6 +1,7 @@
 // The page's handle on the physics worker: promise-based calls, and the step timing the
 // budget check reads (physics under 1 ms per frame).
 
+import { SIM_URL } from "@/lib/assets"
 import type { Baked } from "@/lib/sim/wasm"
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void }
@@ -37,7 +38,7 @@ export class SimClient {
     })
   }
 
-  init(url = "/sim/magnus_sim.wasm"): Promise<{ sim_version: number }> {
+  init(url = SIM_URL): Promise<{ sim_version: number }> {
     return this.send({ op: "init", url })
   }
 

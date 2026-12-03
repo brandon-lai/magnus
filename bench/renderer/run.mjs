@@ -55,7 +55,10 @@ async function run(url, width, height) {
     const pending = new Map()
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data)
-      if (m.id && pending.has(m.id)) pending.get(m.id)(m), pending.delete(m.id)
+      if (m.id && pending.has(m.id)) {
+        pending.get(m.id)(m)
+        pending.delete(m.id)
+      }
     }
     await new Promise((r) => (ws.onopen = r))
     const send = (method, params = {}) => new Promise((r) => { const n = ++id; pending.set(n, r); ws.send(JSON.stringify({ id: n, method, params })) })

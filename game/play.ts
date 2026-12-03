@@ -5,7 +5,8 @@
 import * as THREE from "three/webgpu"
 import { COURSES } from "@/lib/courses"
 import { SimClient } from "./sim/client"
-import { World, type Backend } from "./render/world"
+import { prefetchPackage } from "./render/package"
+import { World, type Backend, type HoleLoad } from "./render/world"
 import { SwingInput, type SwingDone } from "./input/swing"
 import { CHAMPIONSHIP_DATE, FREE_PLAYER, FREE_TEE_TIME, freePlayConditions } from "./conditions"
 import { daylight } from "./sun"
@@ -136,6 +137,7 @@ export class Game {
   } | null = null
   private physics: number[] = []
   private latencies: number[] = []
+  private holeLoads: ({ hole: number; ms: number } & HoleLoad)[] = []
   private frameTimes: number[] = []
   private statT = 0
   private seed: number
@@ -231,6 +233,8 @@ export class Game {
       this.set({ phase: "no-gpu" })
       return
     }
+    // The first hole downloads alongside the physics and renderer start-up.
+    prefetchPackage(this.course.id, this.roundHoles()[0], this.lite)
     try {
       this.set({ stage: "Starting the physics" })
       const sim = new SimClient()
@@ -274,9 +278,15 @@ export class Game {
     const world = this.world!
     this.flight = null
     this.set({ phase: "loading", stage: "Reading the hole", hole: state, pin, lastShot: null, lieView: false })
+    const t0 = performance.now()
     const info = await sim.call<HoleInfo>({ cmd: "hole_info", course: this.course.id, hole: state.number })
-    await world.loadHole(sim, this.course, info, this.lite, (stage) => this.set({ stage }))
-    this.holeIdx = Math.max(0, this.roundHoles().indexOf(state.number))
+    const load = await world.loadHole(sim, this.course, info, this.lite, (stage) => this.set({ stage }))
+    this.holeLoads.push({ hole: state.number, ms: performance.now() - t0, ...load })
+    const holes = this.roundHoles()
+    this.holeIdx = Math.max(0, holes.indexOf(state.number))
+    // The next hole downloads while this one is played, so it is in memory before its tee.
+    const next = holes[holes.indexOf(state.number) + 1]
+    if (next !== undefined) prefetchPackage(this.course.id, next, this.lite)
     this.setSun()
     world.wind = this.s.conditions.wind
     const tee = state.ball.p
@@ -675,6 +685,7 @@ export class Game {
       backend: this.world?.backend ?? null,
       ratio: this.world?.resolutionScale ?? null,
       gpuMs: this.world?.gpuMs ?? null,
+      holeLoads: this.holeLoads.slice(),
     }
   }
 

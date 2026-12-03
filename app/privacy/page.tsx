@@ -73,6 +73,11 @@ export default function PrivacyPage() {
             page.
           </li>
           <li>Free play, practice swings and the swing trace on screen are held in memory only, and are gone when you leave the page.</li>
+          <li>
+            <strong className="font-semibold">Game files</strong>: the physics engine and the course for each hole you&rsquo;ve played are
+            kept in the browser&rsquo;s cache storage, so your next round starts without downloading them again. They&rsquo;re the same
+            files for every player and hold nothing about you. Clearing this site&rsquo;s data in your browser removes them.
+          </li>
         </ul>
       </section>
 

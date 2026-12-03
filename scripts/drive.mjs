@@ -127,6 +127,20 @@ async function waitFor(expr, timeout = 60000, every = 100) {
 
 await send("Page.enable")
 await send("Runtime.enable")
+// Every warning, error and uncaught exception the page raises goes into the output.
+const consoleLog = []
+on("Runtime.consoleAPICalled", (p) => {
+  if (p.type !== "warning" && p.type !== "error") return
+  const text = p.args.map((a) => a.value ?? a.description ?? "").join(" ")
+  consoleLog.push(`${p.type}: ${text}`.slice(0, 300))
+  log(`console ${p.type}:`, text.slice(0, 200))
+})
+on("Runtime.exceptionThrown", (p) => {
+  const d = p.exceptionDetails
+  const text = d.exception?.description ?? d.text
+  consoleLog.push(`exception: ${text}`.slice(0, 300))
+  log("exception:", text.slice(0, 200))
+})
 await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: W < 700 })
 if (DEVICE === "touch") await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
 if (process.env.REDUCED) await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
@@ -523,7 +537,7 @@ try {
   else if (scenario === "effects") out = await effects()
   else if (scenario === "load") out = await load()
   else throw new Error(`unknown scenario ${scenario}`)
-  console.log(JSON.stringify(out, null, 1))
+  console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)
 } catch (e) {
   console.error(e)

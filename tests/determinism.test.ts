@@ -14,7 +14,7 @@ import { Sim } from "@/lib/sim/wasm"
 const root = join(__dirname, "..")
 const native = join(root, "target/release/magnus-replay")
 const wasm = readFileSync(join(root, "public/sim/magnus_sim.wasm"))
-const module = new WebAssembly.Module(wasm)
+const wasmModule = new WebAssembly.Module(wasm)
 
 type Replay = { card: { scores: number[] }; complete: boolean; bits: string[]; fingerprint: string }
 type Trace = {
@@ -52,7 +52,7 @@ describe.each(traces)("%s", (file) => {
   })
 
   it("native and wasm replays match bit for bit", () => {
-    const sim = Sim.fromModule(module)
+    const sim = Sim.fromModule(wasmModule)
     const w = JSON.parse(sim.raw(`{"cmd":"replay","course":${courseText},"trace":${traceText}}`)) as Replay
     expect(nat.complete).toBe(true)
     expect(w.bits.length).toBeGreaterThan(0)
@@ -62,7 +62,7 @@ describe.each(traces)("%s", (file) => {
   })
 
   it("a client stepping a frame at a time reaches the same fingerprint", () => {
-    const sim = Sim.fromModule(module)
+    const sim = Sim.fromModule(wasmModule)
     sim.call({ cmd: "load_course", course: JSON.parse(courseText) })
     sim.call({
       cmd: "round_start",
@@ -94,11 +94,11 @@ describe("weekly verification", () => {
     const traceText = readFileSync(join(root, "tests/traces", file!), "utf8")
     const trace = JSON.parse(traceText) as Trace
     const spec = JSON.parse(readFileSync(coursePath(trace.course), "utf8"))
-    const client = Sim.fromModule(module)
+    const client = Sim.fromModule(wasmModule)
     const played = client.call<Replay>({ cmd: "replay", course: spec, trace })
     // 2026-W10, the week the trace was played (Wednesday 4 March 2026).
     const days = Date.UTC(2026, 2, 4) / 86_400_000
-    const server = Sim.fromModule(module)
+    const server = Sim.fromModule(wasmModule)
     const v = server.call<{ ok: boolean; total: number; fingerprint: string; reasons: string[]; card: unknown }>({
       cmd: "verify",
       courses: [spec],

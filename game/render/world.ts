@@ -10,12 +10,18 @@ import { windAt } from "../wind"
 import type { Wind } from "../types"
 import { groundAlbedo } from "./palette"
 import { SkyLight } from "./skydome"
+import { disposePackageLoader, loadPackage } from "./package"
 import { Terrain } from "./terrain"
 import { Trees } from "./trees"
 import { Water } from "./water"
 import { AimGuide, BallMesh, Flag, Tracer, cup, teeMarkers } from "./props"
 
 export type Backend = "webgpu" | "webgl2"
+
+/** Where a hole's ground came from and what it cost: a build-time package, or the device bake. */
+export type HoleLoad =
+  | { source: "package"; bytes: number; fetchMs: number; decodeMs: number }
+  | { source: "device"; bakeMs: number; buildMs: number }
 
 export type CamMode = "address" | "first" | "flight" | "follow" | "landing" | "green" | "putt" | "lie" | "walk" | "overview"
 
@@ -106,19 +112,33 @@ export class World {
     return this.backend
   }
 
-  /** Build everything for a hole. Resolves once the ground is baked and on screen. */
-  async loadHole(sim: SimClient, course: CourseSpec, info: HoleInfo, lite: boolean, onStage?: (s: string) => void) {
+  /** Build everything for a hole: the ground from the hole's package, or baked on the device
+   *  when there is no usable package. Resolves once the ground is ready to draw. */
+  async loadHole(sim: SimClient, course: CourseSpec, info: HoleInfo, lite: boolean, onStage?: (s: string) => void): Promise<HoleLoad> {
     this.disposeHole()
     this.course = course
     this.info = info
     const terrain = new Terrain(course, info)
-    await terrain.build(sim, lite, onStage)
+    onStage?.("Unpacking the hole")
+    const pkg = await loadPackage(this.renderer, course, info, lite)
+    let load: HoleLoad
+    if (pkg) {
+      const t = performance.now()
+      for (const parts of pkg.levels) terrain.addLevel(parts)
+      load = { source: "package", bytes: pkg.bytes, fetchMs: pkg.fetchMs, decodeMs: pkg.decodeMs + performance.now() - t }
+    } else {
+      let k = 0
+      onStage?.("Shaping the ground")
+      await terrain.build(sim, lite, () => onStage?.(`Shaping the ground, ${++k} of 4`))
+      load = { source: "device", ...terrain.timing }
+    }
     this.terrain = terrain
     this.holeGroup.add(terrain.group)
     this.trees = new Trees(info.trees)
     this.holeGroup.add(this.trees.group)
     this.water = new Water(info.spec, this.sky, info.green_c)
     this.holeGroup.add(this.water.group)
+    return load
   }
 
   placeTee(tee: P2, aim: number) {
@@ -428,6 +448,7 @@ export class World {
 
   dispose() {
     this.disposeHole()
+    disposePackageLoader()
     this.renderer.setAnimationLoop(null)
     this.renderer.dispose()
   }

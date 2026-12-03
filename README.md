@@ -13,6 +13,7 @@ npm install
 npm run dev                # http://localhost:3000, the game at /play
 npm test                   # Rust tests (with calibration), JS determinism tests, and the wasm check
 npm run build:wasm         # rebuild public/sim/magnus_sim.wasm from crates/sim
+npx tsx scripts/bake-holes.ts   # bake the hole packages (npm run build does this first); without them holes bake on the device
 DATABASE_URL=postgres://localhost:5432/magnus npm run db:migrate   # optional: accounts, the weekly board and cloud saves
 node scripts/drive.mjs http://localhost:3000/play hole      # play a hole with real CDP input (GPU=1 for the GPU)
 rustup run stable cargo run --release -p magnus-sim --example calibrate   # print the calibration tables
@@ -37,6 +38,7 @@ Everything runs without a database. With local Postgres running, `npm test` also
 - `crates/sim`: the one sim. It reads the stroke, builds the club delivery, runs the impact model (D-plane, gear effect and strike location), then flight (RK4 at 1 ms), ground, lies, putting, the caddie, the bot and the weekly seed. Its JSON API is in `api.rs`.
 - `crates/replay`: a native binary that replays recorded traces, for the native-against-wasm determinism test.
 - `game/`: the browser side, with the sim worker and client, swing input, conditions, the renderer (`game/render`) and the `Game` controller (`play.ts`).
+- `scripts/bake-holes.ts`: bakes every hole into a package at build time; `game/render/package.ts` loads them (see [Hole packages](#hole-packages-baked-at-build-time-in-the-prds-format)).
 - `components/game`: the HUD (readout, strobe, setup, scorecard and menu).
 - `scripts/drive.mjs`: a CDP driver that plays the game with real input events, for verification and recordings.
 - The pages: `/` (title), `/play` (the course: free play, a career round with `?career=`, or the weekly medal with `?weekly=1`), `/career`, `/weekly`, `/account` (the player key) and `/privacy`.
@@ -201,6 +203,28 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
 - **Every hole is played.** A bot plays every hole of every course from both tees in `npm run test:courses`, and fails any hole it can't finish within par + 3.
 - **Trees meet the ball where they're drawn.** The sim's trunk radius and crown height for each kind match the drawn tree. A Scots pine's crown sits in its top third over a bare trunk, and a saguaro is a 22 cm column with no canopy.
 
+### Hole packages: baked at build time, in the PRD's format
+
+- **A package is one hole's ground** as a gzipped glTF binary, `public/holes/<key>/<course>/<NN>.glb.gz`. That's the format the PRD names:
+  - meshes quantized to 16 bits (KHR_mesh_quantization) and compressed with meshopt (EXT_meshopt_compression);
+  - three ground maps in KTX2, Basis UASTC with Zstd (KHR_texture_basisu), which the device transcodes to its GPU's own block format.
+- **Gzipped at build time.** Meshopt's output is designed to be gzipped after; that saves 40% over all holes. Vercel's CDN compresses only an allowlist of MIME types, and glTF isn't on it, so the bake gzips each package and the browser inflates it with `DecompressionStream`. The prefetch inflates the next hole too, so this costs nothing at the tee.
+- **Baked by the code that bakes on the device.** `scripts/bake-holes.ts` runs the same wasm sim for heights and surfaces, and the same builders (`game/render/ground.ts`) for the meshes and maps. The loader (`game/render/package.ts`) snaps every vertex back onto its grid sample and rebuilds the normals with the device bake's own function. The ground's shape is therefore identical. The maps differ only by block compression: rendered both ways, Ling Common's 5th differs by 45.6 dB PSNR, which the eye can't see.
+- **No normals in the package.** They follow from the height grid, which the package carries anyway for the lie and the green read. Shipping them cost 2.2 MB a hole. 8-bit octahedral normals were smaller, but about 1° off, which is too coarse for 1–2% green slopes.
+- **Two variants:** full, and lite for phones, with every other sample on the hole level. Measured over all 54 holes, as downloaded:
+
+  | Variant | Mean | Largest | An 18-hole round |
+  | --- | --- | --- | --- |
+  | Full | 3.4 MB | 6.3 MB | 53–66 MB |
+  | Lite (phones) | 2.4 MB | 4.3 MB | 38–48 MB |
+
+  The PRD's budget is 25 MB a hole.
+- **Versioned by content.** The directory key hashes everything a package is made from: the wasm, the builders, the palette, the course files and the bake script (`lib/holes-key.cjs`). The client asks for its own build's key, so it can't load a package made by other code. A missing or unusable package falls back to baking on the device.
+- **Loaded before you reach the tee.** The first hole downloads while the physics and the renderer start. Each next hole downloads while you play the one before. On this Mac a hole loads in about 0.3 s from its package, against 0.7–1.2 s baked on the device. A prefetched hole loaded in 0.1 s.
+- **Built, not committed.** 316 MB of packages would weigh down every clone. `npm run build` bakes them (about 140 s for all 54 holes on an M3 Pro) into `.next/cache`, which Vercel keeps between builds. A build whose inputs haven't changed copies them instead of baking again.
+- **Cached by a service worker** (`public/sw.js`, production only). Packages, the wasm and the texture transcoder come from the cache first, which is safe because every one of their URLs is versioned by content. A new build's packages replace the old ones. Pages and the API always go to the network. The same files also carry year-long `immutable` HTTP cache headers.
+- **Bandwidth:** a full-detail round downloads about 60 MB the first time and nothing after. Vercel's Hobby plan includes 100 GB of transfer a month, about 1,600 first rounds. Past that, a CDN or a paid plan is Brandon's call.
+
 ### Conditions
 
 - **Free play:** each course plays on its own championship date (the links in mid-July, the heath in mid-June, the desert in late February), with the sun placed for the course's latitude, longitude and date. The player picks the tee time, and in free play that moves only the sun.
@@ -362,6 +386,7 @@ Generated players never reproduce a real professional's name. The field generato
   - **GPU time per frame**, WebGPU at 1920×1080: 1.3–1.5 ms (target: 60 fps on a 2022 integrated laptop).
   - **Physics step** in the worker: mean 0.7 ms, max 1.4 ms per frame's step call (target: under 1 ms per frame).
   - **Input to launch**, from the impact sample to the first rendered frame of the flight: 39–52 ms with headless Chrome capped at 30 fps (target: under 50 ms).
+  - **Each hole package:** 1.5–6.3 MB full and 1.2–4.3 MB lite as downloaded, over all 54 holes (target: under 25 MB). Each loads in about 0.3 s from its package once downloaded, and the next hole downloads while you play.
 
 - **Courses:** Gannet Head (links), Ling Common (heathland) and Caliche Wash (desert) each have 18 holes. A bot plays every hole of every course from both tees in `npm run test:courses`.
 - **Weekly medal:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`). A full weekly nine was played in Chrome with real input; the server's replay matched the card, `/weekly` listed the round as checked, and Post showed the no-database refusal.
@@ -407,4 +432,6 @@ Then run Supabase's security advisor. The only finding should be the information
 ## Credits
 
 - Wind method in the grass and trees: the gokayfem/glsl-studies wind study, MIT, "Copyright (c) 2026 Gökay Aydoğan". The shaders are written fresh from its method.
+- three.js (MIT). The game ships its Basis Universal transcoder (Apache-2.0, copied from `three/examples/jsm/libs/basis` into `public/basis` at build time) and its meshoptimizer decoder (MIT).
+- Build time only, nothing shipped: ktx2-encoder (MIT), which wraps the Basis Universal encoder (Apache-2.0); meshoptimizer (MIT); and glTF Transform (MIT).
 - All other code and assets are original to Magnus. Assets added later are listed here with their source and licence.

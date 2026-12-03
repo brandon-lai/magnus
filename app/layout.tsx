@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next"
 import { Archivo } from "next/font/google"
 
 import "./globals.css"
+import { ServiceWorker } from "@/components/service-worker"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { hex } from "@/lib/design"
@@ -36,6 +37,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         <TooltipProvider>{children}</TooltipProvider>
         <Toaster />
+        <ServiceWorker />
       </body>
     </html>
   )

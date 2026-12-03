@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { SIM_URL } from "@/lib/assets"
 import { Sim } from "@/lib/sim/wasm"
 import * as E from "@/lib/career/engine"
 import { deleteSave, listSaves, loadSave, putSave, writeSave, type Save } from "@/lib/career/store"
@@ -28,7 +29,7 @@ const MODES: { id: E.Mode; name: string }[] = [
 
 let simP: Promise<Sim> | null = null
 const loadSim = () =>
-  (simP ??= fetch("/sim/magnus_sim.wasm")
+  (simP ??= fetch(SIM_URL)
     .then((r) => {
       if (!r.ok) throw new Error(`Couldn't load the sim (${r.status}).`)
       return r.arrayBuffer()
