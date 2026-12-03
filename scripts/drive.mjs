@@ -223,7 +223,8 @@ async function key(k, code = k, vk = 0, text) {
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, windowsVirtualKeyCode: vk, text })
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk })
 }
-const enter = () => key("Enter", "Enter", 13, "\r")
+// The overview button takes autoFocus; blur it so the window handler (the same game.next()) gets the key.
+const enter = async () => { await js("document.activeElement && document.activeElement.blur()"); await key("Enter", "Enter", 13, "\r") }
 
 // --- strokes --------------------------------------------------------------------------------------
 
