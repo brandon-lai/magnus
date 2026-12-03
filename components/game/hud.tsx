@@ -512,7 +512,7 @@ function continueLabel(s: GameState) {
   return "Walk to the ball"
 }
 
-export function Hud({ game, showStats }: { game: Game; showStats: boolean }) {
+export function Hud({ game, showStats, back }: { game: Game; showStats: boolean; back?: { href: string; label: string; note: string } }) {
   const s = useGame(game)
   const [help, setHelp] = React.useState(false)
   const [setupOpen, setSetupOpen] = React.useState(false)
@@ -721,15 +721,28 @@ export function Hud({ game, showStats }: { game: Game; showStats: boolean }) {
               {s.card && s.card.scores.length === 1 ? scoreName(hs.strokes, hs.par) : "Round complete"}
             </h2>
             <Card s={s} />
-            <div className="flex flex-wrap gap-2">
-              <Button autoFocus onClick={() => void game.replay()}>
-                <RotateCcwIcon aria-hidden data-icon="inline-start" />
-                Play it again
-              </Button>
-              <Button variant="secondary" render={<Link href="/" />} nativeButton={false}>
-                Back to the title
-              </Button>
-            </div>
+            {back ? (
+              <div className="grid gap-3">
+                <p role="status" className="text-sm text-muted-foreground">
+                  {back.note}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button autoFocus render={<Link href={back.href} />} nativeButton={false}>
+                    {back.label}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button autoFocus onClick={() => void game.replay()}>
+                  <RotateCcwIcon aria-hidden data-icon="inline-start" />
+                  Play it again
+                </Button>
+                <Button variant="secondary" render={<Link href="/" />} nativeButton={false}>
+                  Back to the title
+                </Button>
+              </div>
+            )}
           </section>
         </CenterBottom>
       )}

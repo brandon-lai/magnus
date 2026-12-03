@@ -10,7 +10,7 @@ import { SwingInput, type SwingDone } from "./input/swing"
 import { CHAMPIONSHIP_DATE, FREE_PLAYER, freePlayConditions } from "./conditions"
 import type {
   Analysis, Ball, CaddieRead, Card, ClubId, Conditions, CourseSpec, Delivered, Device, HoleInfo, HoleState, P2, Prepared,
-  Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, V3,
+  Player, Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, V3,
 } from "./types"
 import { BAG } from "./types"
 
@@ -123,10 +123,16 @@ export class Game {
   private seed: number
   private firstHole: number
   private resizeObs: ResizeObserver | null = null
+  private player: Player
+  private holesOpt: number[] | null
+  private onRoundOver: ((card: Card) => void) | null
 
-  constructor(opts: { seed?: number; difficulty?: Difficulty; hole?: number } = {}) {
+  constructor(opts: { seed?: number; difficulty?: Difficulty; hole?: number; player?: Player; holes?: number[]; onRoundOver?: (card: Card) => void } = {}) {
     this.seed = (opts.seed ?? Math.floor(Math.random() * 2 ** 31)) >>> 0
     this.firstHole = opts.hole ?? 1
+    this.player = opts.player ?? FREE_PLAYER
+    this.holesOpt = opts.holes ?? null
+    this.onRoundOver = opts.onRoundOver ?? null
     const conditions = freePlayConditions(COURSE, this.seed)
     this.s = {
       phase: "loading",
@@ -213,7 +219,7 @@ export class Game {
       this.input = new SwingInput(pad, (d) => void this.onSwing(d), (s, dev) => this.onLive(s, dev), (dev) => this.onSwingStart(dev))
       const holes = this.roundHoles()
       const r = await sim.call<{ state: HoleState; pin: P2; index: number }>({
-        cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions: this.s.conditions, player: FREE_PLAYER, seed: this.seed,
+        cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions: this.s.conditions, player: this.player, seed: this.seed,
       })
       this.roundStart = performance.now()
       this.last = performance.now()
@@ -298,7 +304,7 @@ export class Game {
     let caddie: CaddieRead | null = null
     try {
       caddie = await sim.call<CaddieRead>({
-        cmd: "caddie", course: COURSE.id, hole: hs.number, conditions: this.s.conditions, player: FREE_PLAYER,
+        cmd: "caddie", course: COURSE.id, hole: hs.number, conditions: this.s.conditions, player: this.player,
         ball: hs.ball.p, lie: hs.ball.lie, target: pin, bag: BAG,
       })
     } catch (e) {
@@ -310,7 +316,7 @@ export class Game {
     else if (this.s.difficulty !== "tour" && caddie) club = caddie.suggest
     else if (hs.ball.lie === "Tee" && hs.par >= 4) club = "Driver"
     else club = prev === "Putter" || prev === "Driver" ? "Iron7" : prev
-    const setup = standardSetup(club, FREE_PLAYER.left_handed)
+    const setup = standardSetup(club, this.player.left_handed)
     this.set({ phase: "address", setup, aim, caddie, fault: null, lieView: false, live: [], swinging: false })
     this.frame(walk)
     this.input!.enabled = true
@@ -423,7 +429,7 @@ export class Game {
     if (this.s.practice) {
       try {
         const r = await sim.call<{ analysis: Analysis; delivered?: Delivered }>({
-          cmd: "practice", setup: this.s.setup, trace: d.trace, player: FREE_PLAYER, lie: hs.ball.lie,
+          cmd: "practice", setup: this.s.setup, trace: d.trace, player: this.player, lie: hs.ball.lie,
         })
         const ps: PracticeSwing = { analysis: r.analysis, delivered: r.delivered ?? null, trace: d.trace }
         this.set({ practiceSwings: [ps, ...this.s.practiceSwings].slice(0, 5), fault: r.analysis.fault ? FAULT[r.analysis.fault] : null })
@@ -522,6 +528,7 @@ export class Game {
       const f = s.lastShot.finish
       if (f.hole.holed || f.hole.picked_up) {
         this.set({ phase: f.round_over ? "round-over" : "holed" })
+        if (f.round_over && this.s.card) this.onRoundOver?.(this.s.card)
         return
       }
       this.flight = null
@@ -545,7 +552,7 @@ export class Game {
     const holes = this.roundHoles()
     await sim.call({ cmd: "round_end" })
     const r = await sim.call<{ state: HoleState; pin: P2 }>({
-      cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions, player: FREE_PLAYER, seed: this.seed,
+      cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions, player: this.player, seed: this.seed,
     })
     this.roundStart = performance.now()
     this.lastTRound = -10
@@ -554,6 +561,7 @@ export class Game {
 
   /** Free play runs from the chosen hole to the last. */
   private roundHoles() {
+    if (this.holesOpt) return this.holesOpt
     const all = COURSE.holes.map((h) => h.number)
     const from = all.indexOf(this.firstHole)
     return from > 0 ? all.slice(from) : all
