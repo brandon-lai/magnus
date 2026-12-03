@@ -187,6 +187,45 @@ Nine holes from the medal tee, from a seed for the ISO week: the same course, pi
 
 Both ship. All eligibility lives in versioned ruleset files written in Magnus's own words. Offering the 2026 rules costs one data file, and it lets players who know today's system play it.
 
+### The career
+
+The engine is `lib/career/engine.ts`. It applies the ruleset data and never holds eligibility of its own. The field and every event run in the Rust sim (`field.rs`, `event.rs`), the same wasm the course uses.
+
+- **A season is 52 weeks.** Every event on the calendar is simulated each week against the 3,000-golfer generated field, so the world amateur ranking comes from every event, not only yours. Ranking points count fully for 52 weeks, then fade linearly to zero at 104. That's the shape of the real rankings, in our own numbers.
+- **Your hands are the skill.**
+  - Only rounds you play move your handicap. A simmed round holds your index exactly.
+  - The index is the mean of the best 8 of your last 20 differentials, and a differential is the score minus the course rating. The rating is par + 1, plus a tier offset: local −1, junior −0.5, college 0, elite and team +0.5, open qualifying +1.
+  - These are our own simplification of a handicap system, not any federation's formula.
+- **What the character gains** changes only what a swing can reach or how a simmed round goes, never what your input does:
+  - driver speed from fitness: +0.03 mph a week to age 21, or +0.12 with a trainer, capped at 112 and 118;
+  - a fitting, which affects the sim's kit fit;
+  - a caddie, about 0.3 strokes a round in simmed rounds, plus green reads and yardages on the course;
+  - a coach, who makes simmed rounds steadier and reads your miss;
+  - composure from experience in contention: +0.03 for each final round you start within three of the lead. It shrinks the pressure wobble on tempo.
+- **Money.** A used bag and $2,400 to start, plus $1,500 of family support each season.
+  - Costs: entry fees; travel ($40 home, $180 region, $520 national, $1,400 abroad); a caddie at $150 an away event; a coach at $60 a week; a trainer at $45 a week.
+  - A week off can be a work week, which pays $350 and gives less recovery.
+  - When the money runs out, the team goes first.
+- **Fatigue.**
+  - Each round adds 0.05, and a rest week clears 0.18.
+  - Fatigue widens tempo variance in the swing itself (`FATIGUE_TEMPO` in `swing.rs`) and spreads your simmed scores. Too many weeks in a row hurts tempo consistency, as the PRD asks.
+- **Play modes for each event:**
+  - **Every hole:** you play the stroke rounds, and match play is simmed from your form.
+  - **Pressure holes:** you play 16, 17 and 18 of each round, and holes 1 to 15 come from your form, seeded.
+  - **Sim:** the whole event is simmed.
+- **Match play:** each match compares the two golfers' simulated rounds. It's simple, and it keeps the bracket inside the same seeded sim.
+- **Team events** are scored as individual leaderboards in v1. Selection follows the ruleset: the top of your nation's ranking, or the varsity ranking.
+- **Exits** end the amateur career with the status you earned:
+  - the varsity route (final college year, inside the top 10 of the varsity ranking);
+  - Fast-Track points (20);
+  - the global amateur pathway (inside the top 20, with no eligible amateur ahead of you);
+  - turning pro into the Card School stage your ranking earns;
+  - staying amateur, from age 25.
+
+  The Fast-Track point for making a cut in a pro event can't be earned in v1, because pro events aren't playable until Phase 2.
+- **Saves:** IndexedDB, one record per career, written after every change. Nothing leaves the device.
+- **Place names:** event names in the rulesets carry placeholders ({county}, {state}, {school}, {conference}, {stop}). They're filled with invented places, and your home county, state and conference stay fixed for the whole career.
+
 ## In-game names
 
 No real tour, event, organisation, ranking, course, player or brand appears anywhere a player can see it. Every name below is Magnus's own. Real names live only in this table, and only so a lawyer can check it.
@@ -262,7 +301,13 @@ Generated players never reproduce a real professional's name. The field generato
   - **Physics step** in the worker: mean 0.7 ms, max 1.4 ms per frame's step call (target: under 1 ms per frame).
   - **Input to launch**, from the impact sample to the first rendered frame of the flight: 39–52 ms with headless Chrome capped at 30 fps (target: under 50 ms).
 
-**In progress:** the rest of Phase 0's presentation, the other 17 holes, the career, the other two courses, weekly events, accounts and saves, and the full verification. Cuts are listed below as they're made.
+- **Courses:** Gannet Head (links) has all 18 holes, and a bot plays every hole of every course in `npm run test:courses`.
+- **Weekly events:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`). `/api/leaderboard` refuses with a 503 until a database exists.
+- **Career:** `/career` covers a new career (2028 or classic rules), a schedule whose closed events give their reasons, week-by-week play, results with leaderboards, the world amateur ranking and rivals, a team, money and fatigue, the college offer and the endings. Saves are in IndexedDB. Event rounds play on the course in `/play?career=…`.
+  - The tests sim a full season in under a second.
+  - The screens are render-checked at 1440 and 390.
+
+**In progress:** an end-to-end check of a career round on the course, the other two courses, the privacy page with trace deletion, accounts and cloud saves against local Postgres, and the full verification. Cuts are listed below as they're made.
 
 ## Cuts so far
 
