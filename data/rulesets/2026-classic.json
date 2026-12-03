@@ -1,0 +1,594 @@
+{
+  "id": "2026-classic",
+  "version": "2026.1",
+  "label": "Classic (2026 rules)",
+  "about": "The professional game as it ran in 2026, one top tour, before the two series. The amateur game is the same; the routes out lead into the older structure. Written in Magnus's own words from public descriptions; every name is Magnus's own.",
+  "start": {
+    "age": 17,
+    "handicap_index": 1.8,
+    "money": 2400,
+    "bag": "used",
+    "ranking": null,
+    "school": "final year of high school"
+  },
+  "season": {
+    "weeks": 52,
+    "first_week": "January, week 1",
+    "school_terms": [
+      [
+        2,
+        22
+      ],
+      [
+        35,
+        50
+      ]
+    ],
+    "summer": [
+      23,
+      34
+    ],
+    "fatigue": {
+      "per_event_round": 0.05,
+      "rest_week_recovery": 0.18,
+      "about": "Each round played adds fatigue; a week off takes it away. Fatigue widens tempo variance, never caps speed or accuracy."
+    },
+    "travel": {
+      "home": 40,
+      "region": 180,
+      "national": 520,
+      "abroad": 1400
+    }
+  },
+  "tiers": [
+    {
+      "id": "local",
+      "name": "County and State",
+      "gives": [
+        "first ranking points",
+        "a lower handicap",
+        "college coaches start watching"
+      ]
+    },
+    {
+      "id": "junior",
+      "name": "Junior Golf Circuit",
+      "gives": [
+        "recruiting offers",
+        "the National Junior Amateur winner is exempt into the National Open"
+      ]
+    },
+    {
+      "id": "college",
+      "name": "Intercollegiate Golf Union",
+      "gives": [
+        "Varsity Ranking points",
+        "team events",
+        "a coach"
+      ]
+    },
+    {
+      "id": "elite",
+      "name": "Elite amateur",
+      "gives": [
+        "the biggest ranking jumps",
+        "the National Amateur winner is invited to the Spring Invitational, the National Open and the Links Championship",
+        "the runner-up to the Spring Invitational and the National Open"
+      ]
+    },
+    {
+      "id": "team",
+      "name": "Team selection",
+      "gives": [
+        "picked on ranking",
+        "Fast-Track points"
+      ]
+    },
+    {
+      "id": "midam",
+      "name": "Mid-amateur (25 and over)",
+      "gives": [
+        "the National Mid-Amateur winner is invited to the Spring Invitational and exempt into the National Open"
+      ]
+    },
+    {
+      "id": "open_q",
+      "name": "Open qualifying",
+      "gives": [
+        "a low-handicap amateur can qualify into a major"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "club-champ",
+      "tier": "local",
+      "name": "{club} Club Championship",
+      "weeks": [
+        18,
+        30
+      ],
+      "rounds": 3,
+      "field": 64,
+      "cut": null,
+      "fee": 60,
+      "travel": "home",
+      "entry": {
+        "max_handicap": 9.0
+      },
+      "points": 4,
+      "deadline_weeks": 1
+    },
+    {
+      "id": "county-am",
+      "tier": "local",
+      "name": "{county} County Amateur",
+      "weeks": [
+        14,
+        24,
+        37
+      ],
+      "rounds": 3,
+      "field": 90,
+      "cut": null,
+      "fee": 140,
+      "travel": "home",
+      "entry": {
+        "max_handicap": 5.0
+      },
+      "points": 8,
+      "deadline_weeks": 2
+    },
+    {
+      "id": "state-am",
+      "tier": "local",
+      "name": "{state} State Amateur",
+      "weeks": [
+        26
+      ],
+      "rounds": 4,
+      "field": 144,
+      "cut": 60,
+      "fee": 220,
+      "travel": "region",
+      "entry": {
+        "max_handicap": 3.0
+      },
+      "points": 14,
+      "deadline_weeks": 4
+    },
+    {
+      "id": "state-junior",
+      "tier": "local",
+      "name": "{state} State Junior",
+      "weeks": [
+        25
+      ],
+      "rounds": 3,
+      "field": 96,
+      "cut": null,
+      "fee": 160,
+      "travel": "region",
+      "entry": {
+        "max_age": 18,
+        "max_handicap": 6.0
+      },
+      "points": 10,
+      "deadline_weeks": 3
+    },
+    {
+      "id": "jgc-open",
+      "tier": "junior",
+      "name": "Junior Golf Circuit {stop} Open",
+      "weeks": [
+        10,
+        21,
+        27,
+        31,
+        42
+      ],
+      "rounds": 3,
+      "field": 78,
+      "cut": null,
+      "fee": 420,
+      "travel": "national",
+      "entry": {
+        "max_age": 18,
+        "status_any": [
+          "jgc_points",
+          "ranking_top:600",
+          "handicap_under:1.0"
+        ]
+      },
+      "points": 18,
+      "deadline_weeks": 3
+    },
+    {
+      "id": "nat-junior",
+      "tier": "junior",
+      "name": "National Junior Amateur",
+      "weeks": [
+        29
+      ],
+      "rounds": 6,
+      "field": 156,
+      "cut": 64,
+      "fee": 200,
+      "travel": "national",
+      "entry": {
+        "max_age": 18,
+        "handicap_under": 3.4,
+        "or_qualifier": true
+      },
+      "points": 40,
+      "deadline_weeks": 6,
+      "match_play_after": 2,
+      "prize": "exempt into the National Open"
+    },
+    {
+      "id": "college-event",
+      "tier": "college",
+      "name": "{school} Intercollegiate",
+      "weeks": [
+        6,
+        9,
+        12,
+        15,
+        38,
+        41,
+        44
+      ],
+      "rounds": 3,
+      "field": 75,
+      "cut": null,
+      "fee": 0,
+      "travel": "region",
+      "entry": {
+        "college": true
+      },
+      "points": 16,
+      "deadline_weeks": 0,
+      "varsity": true
+    },
+    {
+      "id": "conference",
+      "tier": "college",
+      "name": "{conference} Conference Championship",
+      "weeks": [
+        17
+      ],
+      "rounds": 3,
+      "field": 60,
+      "cut": null,
+      "fee": 0,
+      "travel": "region",
+      "entry": {
+        "college": true
+      },
+      "points": 22,
+      "deadline_weeks": 0,
+      "varsity": true
+    },
+    {
+      "id": "college-nationals",
+      "tier": "college",
+      "name": "Intercollegiate Golf Union Championship",
+      "weeks": [
+        21
+      ],
+      "rounds": 4,
+      "field": 156,
+      "cut": 75,
+      "fee": 0,
+      "travel": "national",
+      "entry": {
+        "college": true,
+        "ranking_top": 200
+      },
+      "points": 50,
+      "deadline_weeks": 0,
+      "varsity": true,
+      "fast_track_win": 3
+    },
+    {
+      "id": "prairie-am",
+      "tier": "elite",
+      "name": "Prairie Amateur",
+      "weeks": [
+        31
+      ],
+      "rounds": 4,
+      "field": 156,
+      "cut": 44,
+      "fee": 300,
+      "travel": "national",
+      "entry": {
+        "ranking_top": 400,
+        "or_handicap_under": 0.0
+      },
+      "points": 45,
+      "deadline_weeks": 5
+    },
+    {
+      "id": "harbour-am",
+      "tier": "elite",
+      "name": "Harbour Amateur",
+      "weeks": [
+        24
+      ],
+      "rounds": 4,
+      "field": 84,
+      "cut": null,
+      "fee": 300,
+      "travel": "national",
+      "entry": {
+        "ranking_top": 250,
+        "invitation": true
+      },
+      "points": 42,
+      "deadline_weeks": 5
+    },
+    {
+      "id": "links-am",
+      "tier": "elite",
+      "name": "The Links Amateur",
+      "weeks": [
+        23
+      ],
+      "rounds": 6,
+      "field": 288,
+      "cut": 64,
+      "fee": 260,
+      "travel": "abroad",
+      "entry": {
+        "handicap_under": 1.5
+      },
+      "points": 60,
+      "deadline_weeks": 8,
+      "match_play_after": 2,
+      "fast_track_win": 3,
+      "prize": "invited to the Links Championship and the Spring Invitational"
+    },
+    {
+      "id": "nat-am",
+      "tier": "elite",
+      "name": "National Amateur",
+      "weeks": [
+        33
+      ],
+      "rounds": 7,
+      "field": 312,
+      "cut": 64,
+      "fee": 280,
+      "travel": "national",
+      "entry": {
+        "handicap_under": 0.5,
+        "or_qualifier": true
+      },
+      "points": 80,
+      "deadline_weeks": 8,
+      "match_play_after": 2,
+      "fast_track_win": 3,
+      "prize": "invited to the Spring Invitational, the National Open and the Links Championship"
+    },
+    {
+      "id": "atlantic-cup",
+      "tier": "team",
+      "name": "Atlantic Cup",
+      "weeks": [
+        36
+      ],
+      "rounds": 3,
+      "field": 20,
+      "cut": null,
+      "fee": 0,
+      "travel": "abroad",
+      "entry": {
+        "selection": "ranking_top:10:nation"
+      },
+      "points": 30,
+      "deadline_weeks": 0,
+      "fast_track_selection": 1,
+      "team": true,
+      "odd_years_only": true
+    },
+    {
+      "id": "varsity-cup",
+      "tier": "team",
+      "name": "Varsity Cup",
+      "weeks": [
+        24
+      ],
+      "rounds": 3,
+      "field": 24,
+      "cut": null,
+      "fee": 0,
+      "travel": "abroad",
+      "entry": {
+        "college": true,
+        "selection": "varsity_top:12"
+      },
+      "points": 20,
+      "deadline_weeks": 0,
+      "team": true
+    },
+    {
+      "id": "nations-trophy",
+      "tier": "team",
+      "name": "Nations Trophy",
+      "weeks": [
+        40
+      ],
+      "rounds": 4,
+      "field": 108,
+      "cut": null,
+      "fee": 0,
+      "travel": "abroad",
+      "entry": {
+        "selection": "ranking_top:3:nation"
+      },
+      "points": 35,
+      "deadline_weeks": 0,
+      "fast_track_selection": 1,
+      "team": true,
+      "even_years_only": true
+    },
+    {
+      "id": "nat-midam",
+      "tier": "midam",
+      "name": "National Mid-Amateur",
+      "weeks": [
+        38
+      ],
+      "rounds": 6,
+      "field": 264,
+      "cut": 64,
+      "fee": 240,
+      "travel": "national",
+      "entry": {
+        "min_age": 25,
+        "handicap_under": 3.4
+      },
+      "points": 35,
+      "deadline_weeks": 6,
+      "match_play_after": 2,
+      "prize": "invited to the Spring Invitational and exempt into the National Open"
+    },
+    {
+      "id": "open-local",
+      "tier": "open_q",
+      "name": "National Open Local Qualifying",
+      "weeks": [
+        19
+      ],
+      "rounds": 1,
+      "field": 90,
+      "cut": null,
+      "fee": 200,
+      "travel": "region",
+      "entry": {
+        "handicap_under": 0.4
+      },
+      "points": 6,
+      "deadline_weeks": 4,
+      "advance": 5,
+      "next": "open-final"
+    },
+    {
+      "id": "open-final",
+      "tier": "open_q",
+      "name": "National Open Final Qualifying",
+      "weeks": [
+        22
+      ],
+      "rounds": 2,
+      "field": 120,
+      "cut": null,
+      "fee": 0,
+      "travel": "national",
+      "entry": {
+        "advanced_from": "open-local"
+      },
+      "points": 12,
+      "deadline_weeks": 0,
+      "advance": 6,
+      "prize": "a place in the National Open",
+      "fast_track_cut": 1
+    }
+  ],
+  "ranking": {
+    "name": "Global Amateur Ranking",
+    "window_weeks": 104,
+    "about": "Points come from finishing positions, scaled by how strong the field was. Each result counts in full for a year, then fades to nothing over the second.",
+    "position_curve": "points * (1 - (position - 1) / field) ^ 2, winners get a 25% bonus"
+  },
+  "exits": [
+    {
+      "id": "varsity",
+      "name": "Varsity Route",
+      "rule": "In your final college year, finish the season first in the Varsity Ranking and you earn a Premier Tour card. Second to tenth join the Development Tour.",
+      "check": {
+        "college_final_year": true,
+        "varsity_rank_max": 10
+      }
+    },
+    {
+      "id": "fast_track",
+      "name": "Fast-Track points",
+      "rule": "Before your final college year, reach 20 Fast-Track points and take a card straight away. Points: 5 for reaching No. 1 in the Global Amateur Ranking (4 for top 5, 3 for top 10, 2 for top 25), 3 for winning the Intercollegiate Golf Union Championship, the National Amateur or the Links Amateur, 1 per team selection, 1 per cut made in a professional event.",
+      "threshold": 20,
+      "check": {
+        "college": true,
+        "college_final_year": false
+      }
+    },
+    {
+      "id": "global_pathway",
+      "name": "Global Amateur Pathway",
+      "rule": "If you never went to college, end a season as the highest-ranked eligible amateur inside the Global Amateur Ranking's top 20 and you earn a Global Tour card.",
+      "check": {
+        "college": false,
+        "ranking_max": 20,
+        "top_eligible": true
+      }
+    },
+    {
+      "id": "card_school",
+      "name": "Card School",
+      "rule": "Turn professional any week and enter Card School: the top 5 at the final stage earn Premier Tour cards, the next 40 Development Tour status. In this version your amateur career ends there, with the stage you'd start at.",
+      "check": {
+        "any_time": true
+      }
+    },
+    {
+      "id": "stay_amateur",
+      "name": "Stay amateur",
+      "rule": "Keep your amateur status, get a day job and play the mid-amateur game: the National Mid-Amateur, the Atlantic Cup, an invitation to the Spring Invitational. A full and honourable ending.",
+      "check": {
+        "min_age": 25
+      }
+    }
+  ],
+  "pro_ladder": {
+    "about": "Where the routes out lead under the classic rules. Professional events aren't playable in this version.",
+    "tiers": [
+      {
+        "id": "premier-tour",
+        "name": "Premier Tour",
+        "size": "about 40 events, fields of 120 to 156",
+        "entry": [
+          "top 100 on the points list kept",
+          "Development Tour top 20",
+          "Card School top 5",
+          "Varsity Route No. 1"
+        ]
+      },
+      {
+        "id": "development-tour",
+        "name": "Development Tour",
+        "size": "developmental tour",
+        "entry": [
+          "Card School finishers",
+          "Varsity Route Nos. 2 to 10",
+          "the Continental Tour"
+        ]
+      },
+      {
+        "id": "continental-tour",
+        "name": "Continental Tour",
+        "size": "entry tour",
+        "entry": [
+          "early stages of Card School"
+        ]
+      },
+      {
+        "id": "global-tour",
+        "name": "Global Tour",
+        "size": "the other major tour",
+        "entry": [
+          "the Global Amateur Pathway"
+        ]
+      }
+    ]
+  }
+}
