@@ -24,6 +24,7 @@ function readEnv() {
   return {
     stats: q.has("stats"),
     seed: q.has("seed") ? Number(q.get("seed")) : undefined,
+    hole: q.has("hole") ? Number(q.get("hole")) : undefined,
     forceWebGL: q.get("renderer") === "webgl2",
     noGpu: Game.gpuSupport() === "none",
     lite: matchMedia("(pointer: coarse)").matches || window.innerWidth < 700,
@@ -40,7 +41,7 @@ export default function PlayScreen() {
 
   React.useEffect(() => {
     if (env.noGpu) return
-    const g = new Game({ seed: env.seed })
+    const g = new Game({ seed: env.seed, hole: env.hole })
     window.__magnus = { game: g, state: () => g.get(), m: () => g.measurements() }
     void g.start(canvas.current!, pad.current!, { forceWebGL: env.forceWebGL, lite: env.lite, reduced: env.reduced })
     const id = requestAnimationFrame(() => setGame(g))

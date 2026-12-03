@@ -13,7 +13,8 @@
     "test": "npm run test:rust && npm run test:js && node scripts/check-wasm.mjs",
     "test:rust": "sh scripts/cargo.sh test -q --release --workspace && sh scripts/cargo.sh build -q --release -p magnus-replay",
     "test:js": "vitest run",
-    "build:wasm": "sh scripts/build-wasm.sh"
+    "build:wasm": "sh scripts/build-wasm.sh",
+    "test:courses": "sh scripts/cargo.sh test -q --release -p magnus-sim --test courses -- --include-ignored --nocapture"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

@@ -121,10 +121,12 @@ export class Game {
   private frameTimes: number[] = []
   private statT = 0
   private seed: number
+  private firstHole: number
   private resizeObs: ResizeObserver | null = null
 
-  constructor(opts: { seed?: number; difficulty?: Difficulty } = {}) {
+  constructor(opts: { seed?: number; difficulty?: Difficulty; hole?: number } = {}) {
     this.seed = (opts.seed ?? Math.floor(Math.random() * 2 ** 31)) >>> 0
+    this.firstHole = opts.hole ?? 1
     const conditions = freePlayConditions(COURSE, this.seed)
     this.s = {
       phase: "loading",
@@ -209,7 +211,7 @@ export class Game {
       this.resizeObs = new ResizeObserver(() => this.fit(canvas))
       this.resizeObs.observe(canvas)
       this.input = new SwingInput(pad, (d) => void this.onSwing(d), (s, dev) => this.onLive(s, dev), (dev) => this.onSwingStart(dev))
-      const holes = COURSE.holes.map((h) => h.number)
+      const holes = this.roundHoles()
       const r = await sim.call<{ state: HoleState; pin: P2; index: number }>({
         cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions: this.s.conditions, player: FREE_PLAYER, seed: this.seed,
       })
@@ -540,7 +542,7 @@ export class Game {
     const conditions = freePlayConditions(COURSE, this.seed)
     this.set({ conditions, shots: [], card: null, practiceSwings: [] })
     if (this.world) this.world.wind = conditions.wind
-    const holes = COURSE.holes.map((h) => h.number)
+    const holes = this.roundHoles()
     await sim.call({ cmd: "round_end" })
     const r = await sim.call<{ state: HoleState; pin: P2 }>({
       cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions, player: FREE_PLAYER, seed: this.seed,
@@ -548,6 +550,13 @@ export class Game {
     this.roundStart = performance.now()
     this.lastTRound = -10
     await this.loadHole(r.state, r.pin)
+  }
+
+  /** Free play runs from the chosen hole to the last. */
+  private roundHoles() {
+    const all = COURSE.holes.map((h) => h.number)
+    const from = all.indexOf(this.firstHole)
+    return from > 0 ? all.slice(from) : all
   }
 
   async roundTrace() {
