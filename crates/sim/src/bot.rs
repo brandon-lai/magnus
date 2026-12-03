@@ -12,7 +12,7 @@ use crate::math::{hypot2, rad};
 use crate::rng::Rng;
 use crate::round::{heading, play, shot_seed, Conditions, HoleState, Player, RoundTrace, ShotInput};
 use crate::shot::End;
-use crate::swing::{synth_trace, Device, Setup, Trace};
+use crate::swing::{reference_speed, synth_trace, Device, Setup, Trace};
 use crate::SIM_VERSION;
 
 /// Pixels across a full backswing on the pad the bot "uses" (a 300 px drag).
@@ -95,7 +95,10 @@ pub fn next_shot(hole: &Hole, cond: &Conditions, player: &Player, state: &HoleSt
     let seed = shot_seed(round_seed, hole.spec.number, state.log.len() as u32);
     let d_pin = hypot2(pin[0] - from[0], pin[1] - from[1]);
     let on_green = state.ball.surface == Surface::Green || (state.ball.surface == Surface::Fringe && d_pin < 12.0);
-    let down_ms = rng.range(270.0, 330.0);
+    // Downswing times scale with how fast each device is swung: a stick snaps back about
+    // three times faster than a mouse is pushed.
+    let pace = reference_speed(Device::Mouse) / reference_speed(device);
+    let down_ms = rng.range(270.0, 330.0) * pace;
     let base = heading(from, pin);
     let mut best: Option<(f64, ShotInput)> = None;
     let consider = |input: ShotInput, best: &mut Option<(f64, ShotInput)>| {
@@ -109,7 +112,7 @@ pub fn next_shot(hole: &Hole, cond: &Conditions, player: &Player, state: &HoleSt
     };
     if on_green {
         // Putts: a ladder of strengths, then aims either side of the line for break.
-        let pdown = rng.range(330.0, 380.0);
+        let pdown = rng.range(330.0, 380.0) * pace;
         for k in 0..24 {
             let b = 0.06 + 0.04 * k as f64;
             for a in -6..=6 {
@@ -128,12 +131,37 @@ pub fn next_shot(hole: &Hole, cond: &Conditions, player: &Player, state: &HoleSt
                 }
             }
         }
+        // Round the green: the short swings a half wedge can't make, and the putter from
+        // the fringe or a tight lie (the "Texas wedge").
+        if d_pin < 60.0 {
+            for club in [ClubId::PitchingWedge, ClubId::GapWedge, ClubId::SandWedge, ClubId::LobWedge] {
+                for b in [0.18, 0.24, 0.3, 0.36, 0.41] {
+                    for a in [-4.0, -2.0, 0.0, 2.0, 4.0] {
+                        let aim = base + rad(a);
+                        let trace = stroke(device, b, down_ms, 3.0, 0.0, &mut rng.clone());
+                        consider(ShotInput { setup: Setup::standard(club), trace, aim, t_round, pressure: 0.0 }, &mut best);
+                    }
+                }
+            }
+        }
+        let tight = matches!(state.ball.surface, Surface::Fringe | Surface::Fairway | Surface::FirstCut);
+        if tight && d_pin < 30.0 {
+            let pdown = rng.range(330.0, 380.0) * pace;
+            for k in 0..16 {
+                let b = 0.2 + 0.06 * k as f64;
+                for a in [-4.5, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5] {
+                    let aim = base + rad(a);
+                    let trace = stroke(device, b, pdown, 2.0, 0.0, &mut rng.clone());
+                    consider(ShotInput { setup: Setup::standard(ClubId::Putter), trace, aim, t_round, pressure: 0.0 }, &mut best);
+                }
+            }
+        }
     }
     // Advance the bot's own noise so the next shot's trace differs.
     let _ = rng.next_u64();
     best.map(|b| b.1).unwrap_or_else(|| ShotInput {
         setup: Setup::standard(ClubId::Putter),
-        trace: stroke(device, 0.3, 350.0, 2.0, 0.0, rng),
+        trace: stroke(device, 0.3, 350.0 * reference_speed(Device::Mouse) / reference_speed(device), 2.0, 0.0, rng),
         aim: base,
         t_round,
         pressure: 0.0,

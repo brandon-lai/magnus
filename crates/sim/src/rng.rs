@@ -29,6 +29,15 @@ pub fn seed_of(parts: &[u64]) -> u64 {
     out
 }
 
+/// Largest integer a JavaScript number holds exactly (2^53 − 1). Seeds that travel through
+/// JSON to the browser and back are kept at or below it, or the trip would round them.
+pub const JS_MAX_SAFE: u64 = (1 << 53) - 1;
+
+/// A seed that survives a JSON round trip through JavaScript: the top 53 bits.
+pub fn js_safe(x: u64) -> u64 {
+    x >> 11
+}
+
 /// Stable 64-bit FNV-1a hash of a string, for seeding from names and ids.
 pub fn hash_str(s: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

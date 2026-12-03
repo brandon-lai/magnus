@@ -8,7 +8,7 @@
 
 use crate::atmos::Weather;
 use crate::course::CourseSpec;
-use crate::rng::{hash_str, Rng};
+use crate::rng::{hash_str, js_safe, Rng};
 use crate::round::{Conditions, Kit, Player};
 use crate::swing::Body;
 use crate::wind::Wind;
@@ -79,7 +79,7 @@ pub fn iso_week(days: i64) -> (i64, u32, i64) {
 pub fn setup(days: i64, courses: &[&CourseSpec]) -> WeeklySetup {
     let (year, number, monday) = iso_week(days);
     let week = format!("{year}-W{number:02}");
-    let seed = hash_str(&format!("magnus-weekly-{week}"));
+    let seed = js_safe(hash_str(&format!("magnus-weekly-{week}")));
     let mut r = Rng::new(seed);
     let course = courses[(((year * 53) + number as i64).rem_euclid(courses.len() as i64)) as usize];
     let n = course.holes.len() as u32;
@@ -98,7 +98,7 @@ pub fn setup(days: i64, courses: &[&CourseSpec]) -> WeeklySetup {
         speed10: r.range(w_lo, w_hi),
         toward: r.range(-core::f64::consts::PI, core::f64::consts::PI),
         gustiness: r.range(0.15, 0.4),
-        seed: r.next_u64(),
+        seed: js_safe(r.next_u64()),
     };
     let firm = (course.firmness + r.range(-0.12, 0.12)).clamp(0.05, 0.95);
     let stimp = course.stimp_ft + r.range(-0.8, 0.8);
@@ -133,5 +133,18 @@ mod tests {
         assert_eq!(iso_week(days_from_civil(2024, 12, 30)), (2025, 1, days_from_civil(2024, 12, 30)));
         assert_eq!(iso_week(days_from_civil(2025, 12, 3)).1, 49);
         assert_eq!(civil(days_from_civil(2028, 2, 29)), (2028, 2, 29));
+    }
+
+    #[test]
+    fn seeds_survive_a_trip_through_javascript() {
+        let spec: CourseSpec = serde_json::from_str(
+            r#"{"id":"x","name":"X","style":"links","lat":56,"lon":-2,"altitude_m":5,"utc_offset_h":0,
+               "firmness":0.5,"stimp_ft":10,"outer":"DeepRough","holes":[]}"#,
+        )
+        .unwrap();
+        for d in 0..400 {
+            let w = setup(20_000 + 7 * d, &[&spec]);
+            assert!(w.seed <= crate::rng::JS_MAX_SAFE && w.conditions.wind.seed <= crate::rng::JS_MAX_SAFE);
+        }
     }
 }

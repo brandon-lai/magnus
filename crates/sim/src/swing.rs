@@ -58,7 +58,10 @@ pub struct Sample {
 
 impl From<[f64; 5]> for Sample {
     fn from(a: [f64; 5]) -> Sample {
-        Sample { t: a[0], x: a[1], y: a[2], lt: a[3], rt: a[4] }
+        // `+ 0.0` turns −0 into +0 and leaves every other value alone. JavaScript's
+        // JSON.stringify writes −0 as "0", so without this a trace that passed through a
+        // browser could differ by one sign bit from the same trace read natively.
+        Sample { t: a[0] + 0.0, x: a[1] + 0.0, y: a[2] + 0.0, lt: a[3] + 0.0, rt: a[4] + 0.0 }
     }
 }
 
@@ -302,19 +305,26 @@ pub fn analyze(trace: &Trace, mirror: bool) -> Analysis {
         }
     }
     let mut decel = if peak > 0.0 { clamp(1.0 - speed / peak, 0.0, 0.9) } else { 0.0 };
-    // How far the stroke carried on past the ball in the window the launch waits for.
+    // How far the stroke carried on past the ball in the window the launch waits for, and
+    // how much of that window the samples cover.
     let mut follow = 0.0f64;
+    let mut span = 0.0f64;
     for p in &s[k..] {
         if p.t > t_imp + FOLLOW_MS {
             break;
         }
         follow = follow.max(-p.y);
+        span = span.max(p.t - t_imp);
     }
     // A thumb stick let go springs back to centre by itself and stops there: fast, but
-    // nobody swung it. A real push carries on through centre (a 14 u/s push is 0.4 past it
-    // 30 ms later). Without that, a fast stroke is read as quitting on the shot. Slow
-    // strokes (putts) are exempt: a released spring is never slow.
-    if trace.device == Device::Gamepad && speed > 3.0 && follow < 0.1 {
+    // nobody swung it. A real push carries on through centre at close to its speed at the
+    // ball, so by the last sample it has gone a good part of speed × time past it (a 14 u/s
+    // push is 0.4 past 30 ms later). The bar scales with that, because the browser polls a
+    // pad at 60 Hz and the last sample can come as little as 13 ms after the ball: a slow
+    // chip that is really pushed through can't have gone 0.1 by then. Slow strokes are
+    // exempt: a released spring is never slow.
+    let bar = clamp(0.35 * speed * span / 1000.0, 0.03, 0.1);
+    if trace.device == Device::Gamepad && speed > 3.0 && follow < bar {
         decel = decel.max(0.5);
     }
 

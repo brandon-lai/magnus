@@ -19,6 +19,7 @@ name = "magnus-replay"
 version = "0.1.0"
 dependencies = [
  "magnus-sim",
+ "serde",
  "serde_json",
 ]
 
