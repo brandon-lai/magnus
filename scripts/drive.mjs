@@ -374,6 +374,11 @@ async function playHole() {
     await sleep(3000)
     await js(readFileSync(process.env.CAREER_PRE, "utf8")).catch(() => {})
     await waitFor(`(() => { const s = ${STATE}; return s && s.phase !== "loading" && s.phase })()`, 120000)
+    // Reopen the round with a real navigation: the save is in this profile now, and a
+    // script-initiated navigation left the Enter key landing elsewhere.
+    await send("Page.navigate", { url: await js("location.href") })
+    await sleep(500)
+    await waitFor(`(() => { const s = ${STATE}; return s && s.phase !== "loading" && s.phase })()`, 120000)
   } else await open(`seed=${seed}${process.env.Q ? "&" + process.env.Q : ""}`)
   if (process.env.REC) await startRec()
   await sleep(1500)
