@@ -17,7 +17,7 @@
 //
 // Only the Chrome this script starts is ever stopped.
 import { spawn, execFileSync } from "node:child_process"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -368,7 +368,13 @@ const DEV_NAME = { mouse: "Mouse", touch: "Touch", gamepad: "Gamepad" }
 
 async function playHole() {
   const seed = process.env.SEED ?? "7"
-  await open(`seed=${seed}${process.env.Q ? "&" + process.env.Q : ""}`)
+  if (process.env.CAREER_PRE) {
+    // A career round: the script builds a save on /career, then follows its "Play round" link.
+    await send("Page.navigate", { url: new URL("/career", baseUrl).href })
+    await sleep(3000)
+    await js(readFileSync(process.env.CAREER_PRE, "utf8")).catch(() => {})
+    await waitFor(`(() => { const s = ${STATE}; return s && s.phase !== "loading" && s.phase })()`, 120000)
+  } else await open(`seed=${seed}${process.env.Q ? "&" + process.env.Q : ""}`)
   if (process.env.REC) await startRec()
   await sleep(1500)
   await shot("01-overview")
@@ -411,7 +417,7 @@ async function playHole() {
   await sleep(2500)
   await shot("04-round-over")
   if (process.env.REC) await stopRec(process.env.REC)
-  const final = await js(`(() => { const s = ${STATE}; return { phase: s.phase, card: s.card, stats: s.stats, m: window.__magnus.m() } })()`)
+  const final = await js(`(() => { const s = ${STATE}; return { phase: s.phase, card: s.card, stats: s.stats, m: window.__magnus.m(), back: document.querySelector('a[href^="/career"]')?.textContent ?? null } })()`)
   return { shots: log2, ...final }
 }
 
