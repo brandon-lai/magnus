@@ -32,6 +32,21 @@ export function shapeOf(p: Prepared, f: ShotFinish, leftHanded: boolean): string
   return startWord || curveWord
 }
 
+/**
+ * The wind's sideways push on the flight, m (+ right), or null when it can't be told
+ * apart: no landing, or a tree changed the flight before it (the sim's `drift_m` then
+ * holds the deflection too).
+ */
+export function windPush(f: ShotFinish): number | null {
+  const fl = f.result.flight
+  if (!fl.landed) return null
+  for (const e of f.result.events) {
+    if (e.kind === "Tree") return null
+    if (e.kind === "Land" || e.kind === "Water") break
+  }
+  return fl.drift_m
+}
+
 export function explain(p: Prepared, f: ShotFinish, caddie: CaddieRead | null, leftHanded: boolean): string[] {
   const out: string[] = []
   const d = p.delivered
@@ -108,14 +123,16 @@ export function explain(p: Prepared, f: ShotFinish, caddie: CaddieRead | null, l
   }
   if (d.contact.mu < 0.3) out.push(`Grass between the face and the ball cut the spin to ${Math.round(l.spin_rpm)} rpm: a flyer.`)
 
-  // Wind, from the caddie's read of this spot.
+  // Wind, from the caddie's read of this spot and what it did to this ball.
+  const push = windPush(f)
+  const moved = push !== null && Math.abs(push) >= 1.8 ? `moved the ball ${yd(Math.abs(push))} yd ${push > 0 ? "right" : "left"}` : ""
   if (caddie && Math.abs(caddie.wind_ms) > 3) {
     const head = caddie.head_ms
     const cross = caddie.cross_ms
     const into = head > 1 ? "into you" : head < -1 ? "helping" : ""
     const from = Math.abs(cross) > 1 ? `off the ${cross > 0 ? "left" : "right"}` : ""
-    out.push(`Wind ${Math.round(Math.abs(caddie.wind_ms) * MS_TO_MPH)} mph ${[into, from].filter(Boolean).join(" and ")}.`)
-  }
+    out.push(`Wind ${Math.round(Math.abs(caddie.wind_ms) * MS_TO_MPH)} mph ${[into, from].filter(Boolean).join(" and ")}.${moved ? ` It ${moved}.` : ""}`)
+  } else if (moved) out.push(`The wind ${moved}.`)
 
   const fl = f.result.flight
   if (fl.landed && fl.roll_m < -1.5) out.push(`It spun back ${yd(-fl.roll_m)} yd.`)

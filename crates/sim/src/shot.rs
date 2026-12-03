@@ -102,8 +102,14 @@ pub struct Flight {
     pub total_m: f64,
     /// Landing point's distance right (+) of the aim line, m.
     pub side_m: f64,
-    /// Landing point's distance right (+) of the start line: the curve the spin gave.
+    /// The curve the spin gave, m right (+) of the start line: where the same launch,
+    /// flown in still air for the same time, had got to when the ball landed. A launch
+    /// monitor's raw curve also carries the wind (that is why Trackman offers
+    /// "normalised" numbers); a player naming the cause of a miss needs the two apart.
     pub curve_m: f64,
+    /// What the wind did sideways, m right (+): the landing's distance from the start
+    /// line less `curve_m`. It also holds any deflection off a tree before the landing.
+    pub drift_m: f64,
     pub apex_m: f64,
     pub land_angle_deg: f64,
     pub hang_s: f64,
@@ -161,6 +167,9 @@ pub struct ShotSim<'a> {
     origin: V3,
     aim: f64,
     start_dir: f64,
+    /// The same launch in still air, stepped alongside the ball until it first lands, so
+    /// the curve the spin gave can be told from the wind's push (`Flight::curve_m`).
+    still: Ball,
     gh: f64,
     flight: Flight,
     last_land: V3,
@@ -192,6 +201,7 @@ impl<'a> ShotSim<'a> {
             origin: start,
             aim,
             start_dir: atan2(v.z, v.x),
+            still: Ball { p: start, v, w },
             gh,
             flight: Flight::default(),
             last_land: start,
@@ -282,6 +292,13 @@ impl<'a> ShotSim<'a> {
         let wind = move |_t: f64, _p: V3| air;
         let a = self.ball;
         let mut b = self.env.model.step(&a, self.t, DT, &wind);
+        // The still-air twin takes the same step until the first landing.
+        let still = if self.flight.landed {
+            None
+        } else {
+            let calm = |_t: f64, _p: V3| V3::ZERO;
+            Some((self.still, self.env.model.step(&self.still, self.t, DT, &calm)))
+        };
         let t0 = self.t;
         self.t = t0 + DT;
         let rise = b.p.y - self.origin.y;
@@ -290,6 +307,9 @@ impl<'a> ShotSim<'a> {
         }
         if b.p.y < hole.tree_top && self.hit_trees(&a, &mut b) {
             self.ball = b;
+            if let Some((_, s1)) = still {
+                self.still = s1;
+            }
             return;
         }
         if b.p.y - R < hole.h_max {
@@ -298,6 +318,9 @@ impl<'a> ShotSim<'a> {
                     let f = clamp((a.p.y - R - level) / (a.p.y - b.p.y).max(1e-12), 0.0, 1.0);
                     self.ball = lerp_ball(&a, &b, f);
                     self.t = t0 + f * DT;
+                    if let Some((s0, s1)) = still {
+                        self.still = lerp_ball(&s0, &s1, f);
+                    }
                     self.splash();
                     return;
                 }
@@ -308,11 +331,17 @@ impl<'a> ShotSim<'a> {
                 let c = lerp_ball(&a, &b, f);
                 self.t = t0 + f * DT;
                 self.ball = c;
+                if let Some((s0, s1)) = still {
+                    self.still = lerp_ball(&s0, &s1, f);
+                }
                 self.contact();
                 return;
             }
         }
         self.ball = b;
+        if let Some((_, s1)) = still {
+            self.still = s1;
+        }
         // Far beyond the boundary with nothing to stop it: lost, so out of bounds.
         let fx = self.ball.p.x - self.origin.x;
         let fz = self.ball.p.z - self.origin.z;
@@ -407,7 +436,11 @@ impl<'a> ShotSim<'a> {
         f.land_dy = p.y - o.y;
         // Right of a heading θ is (−sin θ, cos θ).
         f.side_m = -dx * sin(self.aim) + dz * cos(self.aim);
-        f.curve_m = -dx * sin(self.start_dir) + dz * cos(self.start_dir);
+        let (sn, cs) = (sin(self.start_dir), cos(self.start_dir));
+        let off_line = -dx * sn + dz * cs;
+        let s = self.still.p;
+        f.curve_m = -(s.x - o.x) * sn + (s.z - o.z) * cs;
+        f.drift_m = off_line - f.curve_m;
     }
 
     fn hit_trees(&mut self, a: &Ball, b: &mut Ball) -> bool {
@@ -909,5 +942,32 @@ mod tests {
         let rb = b.into_result().unwrap();
         assert_eq!(ra.rest.map(f64::to_bits), rb.rest.map(f64::to_bits));
         assert_eq!(ra.samples.len(), rb.samples.len());
+    }
+
+    #[test]
+    fn curve_is_the_spin_and_drift_is_the_wind() {
+        let h = hole([0.0, 0.0]);
+        let tee = V3::new(0.0, R + 0.004, 0.0);
+        let mut fade = tour_delivery(ClubId::Iron7);
+        fade.face_deg = 3.0;
+        let fade = impact(&fade, &Contact::CLEAN);
+        let straight = impact(&tour_delivery(ClubId::Iron7), &Contact::CLEAN);
+
+        // Still air: all of it is curve, to the bit.
+        let r = play(&h, env(&h, 0.5), tee, &fade, 0.0);
+        assert!(r.flight.curve_m > 2.0, "fade curve {}", r.flight.curve_m);
+        assert_eq!(r.flight.drift_m, 0.0);
+
+        // A steady wind blowing right across a straight shot: the push is drift, not curve.
+        let mut e = env(&h, 0.5);
+        e.wind = Wind { speed10: 8.0, toward: std::f64::consts::FRAC_PI_2, gustiness: 0.0, seed: 1 };
+        let r = play(&h, e, tee, &straight, 0.0);
+        assert!(r.flight.curve_m.abs() < 0.05, "straight curve {}", r.flight.curve_m);
+        assert!(r.flight.drift_m > 3.0, "drift {}", r.flight.drift_m);
+
+        // Into a wind from the right, the fade still reads as a fade.
+        e.wind.toward = -std::f64::consts::FRAC_PI_2;
+        let r = play(&h, e, tee, &fade, 0.0);
+        assert!(r.flight.curve_m > 2.0 && r.flight.drift_m < -3.0, "{:?}", r.flight);
     }
 }

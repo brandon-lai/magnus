@@ -17,6 +17,8 @@ export type SwingDone = {
   trace: Trace
   /** performance.now() time of the sample that crossed impact (for the latency budget). */
   impactAt: number
+  /** performance.now() when the handler saw that sample (impactAt to here is browser queueing). */
+  impactSeenAt: number
   /** When the trace was handed to the sim. */
   sentAt: number
 }
@@ -29,7 +31,10 @@ class Tracker {
   top = 0
   topped = false
   impactAt = -1
+  impactSeenAt = -1
   impactT = -1
+  /** Where the stroke crossed the start line, interpolated as the sim reads it (tracker ms). */
+  crossT = -1
   constructor(readonly device: Device) {}
   push(t: number, x: number, y: number, lt = 0, rt = 0): "more" | "send" {
     if (!this.samples.length) this.t0 = t
@@ -42,6 +47,10 @@ class Tracker {
     if (this.topped && this.impactT < 0 && y <= 0) {
       this.impactT = tt
       this.impactAt = t
+      this.impactSeenAt = performance.now()
+      const a = this.samples[this.samples.length - 2]
+      const f = a && a[2] - y > 0 ? a[2] / (a[2] - y) : 1
+      this.crossT = a ? a[0] + (tt - a[0]) * f : tt
     }
     if (this.impactT >= 0 && tt >= this.impactT + READ_AFTER_MS[this.device]) return "send"
     if (tt > 6000) return "send"
@@ -98,7 +107,7 @@ export class SwingInput {
     this.tr = null
     clearTimeout(this.timer)
     this.pointerId = -1
-    this.onDone({ trace: { device: tr.device, samples: tr.samples }, impactAt: tr.impactAt, sentAt: performance.now() })
+    this.onDone({ trace: { device: tr.device, samples: tr.samples }, impactAt: tr.impactAt, impactSeenAt: tr.impactSeenAt, sentAt: performance.now() })
   }
 
   private feed(tr: Tracker, t: number, x: number, y: number, lt = 0, rt = 0) {
@@ -106,8 +115,19 @@ export class SwingInput {
     this.onLive(tr.samples, tr.device)
     if (r === "send") this.finish()
     else if (tr.impactT >= 0 && !this.timer) {
-      // If the pointer stops arriving after impact, send on time anyway.
-      this.timer = window.setTimeout(() => this.finish(), READ_AFTER_MS[tr.device] + 4)
+      if (tr.device === "Gamepad") {
+        // A pad can be read at any moment, so read it once more just after the window the
+        // sim reads closes (30 ms past the crossing) instead of waiting up to a frame for the
+        // next poll. The sim ignores samples past that window, so the reading is unchanged.
+        const due = tr.t0 + tr.crossT + READ_AFTER_MS.Gamepad + 1
+        this.timer = window.setTimeout(() => {
+          this.readPad()
+          this.finish()
+        }, Math.max(0, due - performance.now()))
+      } else {
+        // If the pointer stops arriving after impact, send on time anyway.
+        this.timer = window.setTimeout(() => this.finish(), READ_AFTER_MS[tr.device] + 4)
+      }
     }
   }
 
@@ -161,7 +181,11 @@ export class SwingInput {
 
   private poll = () => {
     this.raf = requestAnimationFrame(this.poll)
-    if (!this.enabled) return
+    if (this.enabled) this.readPad()
+  }
+
+  /** Read the pad once: start a swing when the stick is pulled back, or add a sample to one. */
+  private readPad() {
     const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : []
     let pad: Gamepad | null = null
     for (const p of pads) if (p && p.connected) pad = pad ?? p

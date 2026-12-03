@@ -173,6 +173,7 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
   - touch;
   - gamepad: the stick swings, and the triggers turn the face.
 - **The trace stays on screen after the shot** (the strobe), with a readout of club and ball numbers and a plain-language line naming the cause of the miss.
+- **Curve and wind push are reported apart.** A launch monitor's raw curve is the landing's distance from the start line, so a crosswind reads as a draw or a fade; that's why Trackman offers "normalised" numbers. The sim flies a still-air twin of every launch alongside the real ball until it lands. Curve is where the twin had got to, and the wind push is the rest. In still air the push is exactly zero, and the shape words (fade, slice, draw, hook) come only from the curve. A tree before the landing hides the push, because it changes the flight too.
 - **Keyboard swing: hold Space to take the club back, release to swing.** It's a timing input for players who can't drag. The sim knows the device, and a keyboard swing never counts in ranked play (the weekly leaderboard).
 - **Difficulty is information only, never physics.**
   - Learn: an aim guide, a path trail and a putt preview.

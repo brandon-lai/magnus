@@ -86,7 +86,8 @@ export class World {
     this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL, reversedDepthBuffer: true, trackTimestamp: true })
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    // PCF is the softest filter WebGPURenderer keeps (it maps PCFSoft onto it with a warning).
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.scene.add(this.sky.dome, this.sun, this.sun.target, this.hemi)
     this.scene.add(this.holeGroup)
     this.scene.fogNode = this.sky.fogNode()

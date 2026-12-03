@@ -500,9 +500,10 @@ async function effects() {
   const pick = (p) => p && { device: p.device, speed_mph: p.delivery && Math.round(p.delivery.speed * 2.237 * 10) / 10, path_deg: p.delivery && Math.round(p.delivery.path_deg * 100) / 100, face_deg: p.delivery && Math.round(p.delivery.face_deg * 100) / 100, tempo: p.analysis.tempo }
   const pickShot = (r) =>
     r.shot
-      ? { device: r.shot.device, face_deg: r.shot.prepared.delivered.delivery.face_deg, path_deg: r.shot.prepared.delivered.delivery.path_deg, start_deg: r.shot.prepared.launch.direction_deg, spin_axis_deg: r.shot.prepared.launch.spin_axis_deg, curve_m: r.shot.flight.curve_m, side_m: r.shot.flight.side_m, latencyMs: r.shot.latencyMs }
+      ? { device: r.shot.device, face_deg: r.shot.prepared.delivered.delivery.face_deg, path_deg: r.shot.prepared.delivered.delivery.path_deg, start_deg: r.shot.prepared.launch.direction_deg, spin_axis_deg: r.shot.prepared.launch.spin_axis_deg, curve_m: r.shot.flight.curve_m, drift_m: r.shot.flight.drift_m, side_m: r.shot.flight.side_m, latencyMs: r.shot.latencyMs }
       : r
   const res = { device: dev, slow: pick(slow), fast: pick(fast), left: pick(left), right: pick(right), faceOpen: pickShot(open5), faceClosed: pickShot(closed5) }
+  res.latencyParts = await js(`window.__magnus.m().latencyParts`)
   res.checks = {
     fasterStrokeMoreSpeed: res.fast.speed_mph > res.slow.speed_mph,
     strokeRightPathRight: res.right.path_deg > res.left.path_deg,

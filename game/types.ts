@@ -153,7 +153,10 @@ export type Flight = {
   carry_m: number
   total_m: number
   side_m: number
+  /** The spin's curve off the start line (still-air twin at the landing time), m, + right. */
   curve_m: number
+  /** The wind's sideways push by the landing (plus any tree before it), m, + right. */
+  drift_m: number
   apex_m: number
   land_angle_deg: number
   hang_s: number

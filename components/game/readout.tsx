@@ -3,7 +3,7 @@
 // The readout slate: the launch monitor's numbers in the order one prints them, then the
 // caddie's account of why. Enters like a lower third, staged 100 ms apart.
 
-import { explain, shapeOf } from "@/game/explain"
+import { explain, shapeOf, windPush } from "@/game/explain"
 import type { ShotRecord } from "@/game/play"
 import type { P2 } from "@/game/types"
 import { CLUB_LABEL, LIE_LABEL } from "@/game/types"
@@ -29,6 +29,7 @@ export function Readout({ shot, leftHanded }: { shot: ShotRecord; leftHanded: bo
   const fl = shot.finish.result.flight
   if (!d || !l) return null
   const putt = d.club === "Putter"
+  const push = windPush(shot.finish)
   const rows: Row[] = putt
     ? [
         ["Stroke", (mph(d.speed * 10) / 10).toFixed(1), "mph"],
@@ -54,6 +55,7 @@ export function Readout({ shot, leftHanded }: { shot: ShotRecord; leftHanded: bo
         ["Apex", String(yd(fl.apex_m)), "yd"],
         ["Land angle", fl.landed ? fl.land_angle_deg.toFixed(1) : "–", fl.landed ? "°" : ""],
         ["Curve", rl(fl.curve_m * 1.0936, 0, " yd"), ""],
+        ["Wind push", push === null ? "–" : rl(push * 1.0936, 0, " yd"), ""],
         ["Tempo", p.analysis.tempo.toFixed(1), ": 1"],
       ]
   const why = explain(p, shot.finish, shot.caddie, leftHanded)

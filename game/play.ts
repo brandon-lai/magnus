@@ -131,12 +131,16 @@ export class Game {
     /** Input time of the sample that crossed impact; latency runs from here to the first
      * frame that draws the ball in flight. */
     impactAt: number
+    /** Where the launch latency went: browser queueing, the read-after window, the sim, the frame. */
+    marks: { seen: number; sent: number; sim: number; work: number }
     shown: boolean
     latencyMs: number
     caddie: CaddieRead | null
   } | null = null
   private physics: number[] = []
   private latencies: number[] = []
+  /** sim is the worker round trip; work is the part of it spent computing inside the worker. */
+  private latencyParts: { queue: number; window: number; sim: number; work: number; frame: number }[] = []
   private holeLoads: ({ hole: number; ms: number } & HoleLoad)[] = []
   private frameTimes: number[] = []
   private statT = 0
@@ -507,13 +511,14 @@ export class Game {
       return
     }
     const latencyMs = performance.now() - d.impactAt
+    const marks = { seen: d.impactSeenAt, sent: d.sentAt, sim: performance.now(), work: sim.lastMs }
     this.lastTRound = tRound
     this.world!.roundT = tRound
     const [x, y, z] = r.prepared.start
     const putt = this.s.setup.club === "Putter"
     this.flight = {
       t: 0, lastT: 0, pending: false, p: new THREE.Vector3(x, y, z), v: new THREE.Vector3(), landed: putt, done: false, finishing: false,
-      putt, trace: d.trace, prepared: r.prepared, impactAt: d.impactAt, shown: false, latencyMs, caddie: this.s.caddie,
+      putt, trace: d.trace, prepared: r.prepared, impactAt: d.impactAt, marks, shown: false, latencyMs, caddie: this.s.caddie,
     }
     this.world!.tracer.clear()
     this.world!.aim.group.visible = false
@@ -649,8 +654,13 @@ export class Game {
     world.frame(dt, now / 1000, true)
     if (f && !f.shown) {
       f.shown = true
-      f.latencyMs = performance.now() - f.impactAt
+      const shownAt = performance.now()
+      f.latencyMs = shownAt - f.impactAt
       this.latencies.push(f.latencyMs)
+      const r1 = (x: number) => Math.round(x * 10) / 10
+      this.latencyParts.push({
+        queue: r1(f.marks.seen - f.impactAt), window: r1(f.marks.sent - f.marks.seen), sim: r1(f.marks.sim - f.marks.sent), work: r1(f.marks.work), frame: r1(shownAt - f.marks.sim),
+      })
       this.set({ stats: { ...this.s.stats, latencyMs: Math.round(f.latencyMs * 10) / 10 } })
     }
     if (this.liveDirty) {
@@ -682,6 +692,7 @@ export class Game {
     return {
       physics: this.physics.slice(),
       latencies: this.latencies.slice(),
+      latencyParts: this.latencyParts.slice(),
       backend: this.world?.backend ?? null,
       ratio: this.world?.resolutionScale ?? null,
       gpuMs: this.world?.gpuMs ?? null,
