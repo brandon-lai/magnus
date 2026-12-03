@@ -1,0 +1,466 @@
+// Drive Magnus in a real Chrome over CDP, for verification and recordings.
+//
+//   node scripts/drive.mjs <url> <scenario> [width] [height]
+//
+// Scenarios
+//   hole     play every hole of the round to the end (the bot picks club, aim and stroke;
+//            the stroke is then made with real input events, so the game reads it like a
+//            player's). REC=out.mp4 records it; SHOTS=dir saves captures along the way.
+//   effects  swings with chosen strokes, to show each input effect points the right way:
+//            stroke speed → club speed, stroke direction → path, face → curve.
+//   load     cold load at 50 Mbps with the cache off: time and bytes to the first swing.
+//
+// Input: DEVICE=mouse (Input.dispatchMouseEvent), touch (Input.dispatchTouchEvent) or
+// gamepad (navigator.getGamepads stubbed before the page loads, driven per frame).
+// Renderer: GPU=1 (the real GPU through ANGLE Metal) or GL=1 (SwiftShader).
+// Other: REDUCED=1, SEED=n (round seed), Q=extra query string.
+//
+// Only the Chrome this script starts is ever stopped.
+import { spawn, execFileSync } from "node:child_process"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const [, , baseUrl, scenario = "hole", width = "1920", height = "1080"] = process.argv
+if (!baseUrl) {
+  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load> [width] [height]")
+  process.exit(2)
+}
+const W = Number(width)
+const H = Number(height)
+const DEVICE = process.env.DEVICE ?? "mouse"
+const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+const PORT = 9200 + Math.floor(Math.random() * 700)
+const profile = join(tmpdir(), `magnus-drive-${PORT}`)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const log = (...a) => console.error("[drive]", ...a)
+
+const chrome = spawn(
+  CHROME,
+  [
+    "--headless=new",
+    ...(process.env.GPU
+      ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-webgpu"]
+      : process.env.GL
+        ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--use-gl=angle"]
+        : ["--disable-gpu"]),
+    "--hide-scrollbars",
+    "--no-first-run",
+    "--autoplay-policy=no-user-gesture-required",
+    `--remote-debugging-port=${PORT}`,
+    `--user-data-dir=${profile}`,
+    `--window-size=${W},${H}`,
+    "about:blank",
+  ],
+  { stdio: "ignore" },
+)
+
+function done(code) {
+  try {
+    chrome.kill()
+  } catch {}
+  try {
+    rmSync(profile, { recursive: true, force: true })
+  } catch {}
+  process.exit(code)
+}
+process.on("SIGINT", () => done(130))
+
+let target
+for (let i = 0; i < 80 && !target; i++) {
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+    target = list.find((t) => t.type === "page")
+  } catch {}
+  if (!target) await sleep(250)
+}
+if (!target) {
+  console.error("chrome never opened a debugging port")
+  done(1)
+}
+
+const ws = new WebSocket(target.webSocketDebuggerUrl)
+let msgId = 0
+const pending = new Map()
+const handlers = new Map()
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data)
+  if (m.id && pending.has(m.id)) {
+    pending.get(m.id)(m)
+    pending.delete(m.id)
+  } else if (m.method && handlers.has(m.method)) {
+    for (const h of handlers.get(m.method)) h(m.params)
+  }
+}
+await new Promise((r) => (ws.onopen = r))
+const send = (method, params = {}) =>
+  new Promise((resolve) => {
+    const n = ++msgId
+    pending.set(n, resolve)
+    ws.send(JSON.stringify({ id: n, method, params }))
+  })
+const on = (method, fn) => handlers.set(method, [...(handlers.get(method) ?? []), fn])
+
+async function js(expression) {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
+  if (r.result?.exceptionDetails) throw new Error(`${expression.slice(0, 80)}: ${r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails.text}`)
+  return r.result?.result?.value
+}
+
+async function waitFor(expr, timeout = 60000, every = 100) {
+  const t0 = Date.now()
+  for (;;) {
+    let v
+    try {
+      v = await js(expr)
+    } catch {}
+    if (v) return v
+    if (Date.now() - t0 > timeout) throw new Error(`timed out waiting for ${expr}`)
+    await sleep(every)
+  }
+}
+
+await send("Page.enable")
+await send("Runtime.enable")
+await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: W < 700 })
+if (DEVICE === "touch") await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+if (process.env.REDUCED) await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+if (DEVICE === "gamepad") {
+  // A standard-mapping pad the page sees through navigator.getGamepads(); the driver moves
+  // its stick each frame.
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      const b = () => ({ pressed: false, touched: false, value: 0 })
+      window.__pad = { id: "Magnus test pad (STANDARD GAMEPAD)", index: 0, connected: true, mapping: "standard",
+        axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, b), timestamp: 0, vibrationActuator: null }
+      navigator.getGamepads = () => [window.__pad, null, null, null]
+    })()`,
+  })
+}
+
+// --- network accounting (for the load budget) -------------------------------------------------
+const net = { bytes: 0, requests: [] }
+const urls = new Map()
+on("Network.responseReceived", (p) => urls.set(p.requestId, { url: p.response.url, type: p.type }))
+on("Network.loadingFinished", (p) => {
+  net.bytes += p.encodedDataLength
+  const u = urls.get(p.requestId)
+  net.requests.push({ url: u?.url ?? "?", type: u?.type ?? "?", bytes: p.encodedDataLength })
+})
+
+// --- recording ----------------------------------------------------------------------------------
+const frames = []
+let recording = false
+on("Page.screencastFrame", (p) => {
+  if (recording) frames.push({ data: p.data, t: p.metadata.timestamp })
+  void send("Page.screencastFrameAck", { sessionId: p.sessionId })
+})
+async function startRec() {
+  recording = true
+  await send("Page.startScreencast", { format: "jpeg", quality: 82, maxWidth: W, maxHeight: H, everyNthFrame: 1 })
+}
+async function stopRec(out) {
+  recording = false
+  await send("Page.stopScreencast")
+  if (frames.length < 2) return log("no frames recorded")
+  const dir = join(tmpdir(), `magnus-rec-${PORT}`)
+  mkdirSync(dir, { recursive: true })
+  let list = ""
+  frames.forEach((f, i) => {
+    const name = join(dir, `f${String(i).padStart(6, "0")}.jpg`)
+    writeFileSync(name, Buffer.from(f.data, "base64"))
+    const d = i + 1 < frames.length ? Math.max(0.001, frames[i + 1].t - f.t) : 0.5
+    list += `file '${name}'\nduration ${d.toFixed(4)}\n`
+  })
+  list += `file '${join(dir, `f${String(frames.length - 1).padStart(6, "0")}.jpg`)}'\n`
+  writeFileSync(join(dir, "list.txt"), list)
+  execFileSync("/opt/homebrew/bin/ffmpeg", [
+    "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(dir, "list.txt"),
+    "-vf", "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "23", "-movflags", "+faststart", out,
+  ])
+  rmSync(dir, { recursive: true, force: true })
+  log(`recorded ${frames.length} frames → ${out}`)
+}
+
+async function shot(name) {
+  if (!process.env.SHOTS) return
+  mkdirSync(process.env.SHOTS, { recursive: true })
+  const r = await send("Page.captureScreenshot", { format: "png" })
+  writeFileSync(join(process.env.SHOTS, `${name}.png`), Buffer.from(r.result.data, "base64"))
+  log("shot", name)
+}
+
+async function key(k, code = k, vk = 0, text) {
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, windowsVirtualKeyCode: vk, text })
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk })
+}
+const enter = () => key("Enter", "Enter", 13, "\r")
+
+// --- strokes --------------------------------------------------------------------------------------
+
+/** Min-jerk 0→1 (the sim's own stroke shape). */
+const minJerk = (u) => {
+  const v = Math.min(1, Math.max(0, u))
+  return v * v * v * (10 - 15 * v + 6 * v * v)
+}
+
+/** A stroke in pad units: the same construction as the sim's synth_trace. */
+function synth({ b = 1, tempo = 3, downMs = 300, dirDeg = 0, follow = 0.6, dt = 8 }) {
+  const d = (dirDeg * Math.PI) / 180
+  const sd = Math.sin(d)
+  const cd = Math.cos(d)
+  const xTop = -b * Math.tan(d)
+  const reach = (b * (1 + follow)) / cd
+  const share = b / (b * (1 + follow))
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2
+    if (minJerk(mid) < share) lo = mid
+    else hi = mid
+  }
+  const pushMs = downMs / ((lo + hi) / 2)
+  const backMs = tempo * downMs
+  const lead = 40
+  const total = lead + backMs + pushMs + 60
+  const out = []
+  for (let t = 0; t <= total + 1e-9; t += dt) {
+    let x
+    let y
+    if (t < lead) [x, y] = [0, 0]
+    else if (t < lead + backMs) {
+      const u = minJerk((t - lead) / backMs)
+      ;[x, y] = [xTop * u, b * u]
+    } else {
+      const dist = reach * minJerk((t - lead - backMs) / pushMs)
+      ;[x, y] = [xTop + dist * sd, b - dist * cd]
+    }
+    out.push([t, x, y, 0, 0])
+  }
+  return out
+}
+
+function padUnit() {
+  return Math.min(300, Math.max(160, 0.3 * Math.min(W, H)))
+}
+
+/** Where a stroke starts: clear of the HUD, with room below for the backswing. */
+function origin() {
+  return W < 640 ? { x: W / 2, y: Math.round(H * 0.7) } : { x: Math.round(W / 2), y: Math.round(H * 0.5) }
+}
+
+async function until(t) {
+  for (;;) {
+    const d = t - performance.now()
+    if (d <= 0) return
+    await sleep(d > 4 ? d - 2 : 0)
+  }
+}
+
+/** Make the stroke with real input events, at the sample times. */
+async function stroke(samples, device = DEVICE) {
+  const u = padUnit()
+  const o = origin()
+  const px = (s) => ({ x: o.x + s[1] * u, y: o.y + s[2] * u })
+  const t0 = performance.now() + 20
+  const s0 = samples[0][0]
+  if (device === "gamepad") {
+    // The stick is the pad position, read once per frame by the game.
+    for (const s of samples) {
+      await until(t0 + s[0] - s0)
+      await js(`(() => { const p = window.__pad; p.axes[0] = ${s[1]}; p.axes[1] = ${s[2]}; p.buttons[6].value = ${s[3]}; p.buttons[7].value = ${s[4]}; p.timestamp = performance.now() })()`)
+    }
+    await sleep(60)
+    await js(`(() => { const p = window.__pad; p.axes[0] = 0; p.axes[1] = 0; p.buttons[6].value = 0; p.buttons[7].value = 0 })()`)
+    return
+  }
+  if (device === "touch") {
+    const first = px(samples[0])
+    await until(t0)
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: first.x, y: first.y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] })
+    for (const s of samples.slice(1)) {
+      await until(t0 + s[0] - s0)
+      const p = px(s)
+      await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: p.x, y: p.y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] })
+    }
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    return
+  }
+  const first = px(samples[0])
+  await until(t0)
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: first.x, y: first.y, buttons: 0 })
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: first.x, y: first.y, button: "left", buttons: 1, clickCount: 1 })
+  let last = first
+  for (const s of samples.slice(1)) {
+    await until(t0 + s[0] - s0)
+    last = px(s)
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: last.x, y: last.y, button: "left", buttons: 1 })
+  }
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: last.x, y: last.y, button: "left", buttons: 0, clickCount: 1 })
+}
+
+const STATE = "window.__magnus && window.__magnus.state()"
+const phase = () => js(`(${STATE} || {}).phase`)
+
+async function open(q = "") {
+  const sep = baseUrl.includes("?") ? "&" : "?"
+  const url = `${baseUrl}${q ? sep + q : ""}`
+  await send("Page.navigate", { url })
+  await waitFor(`(() => { const s = ${STATE}; return s && s.phase !== "loading" && s.phase })()`, 120000)
+}
+
+async function toAddress() {
+  await waitFor(`(() => { const s = ${STATE}; return s && s.phase === "address" && !window.__magnus.game.world.walking && window.__magnus.game.input.enabled })()`, 30000)
+}
+
+/** One swing at address; resolves to the shot record, or the fault text. */
+async function swing(samples, device = DEVICE) {
+  const before = await js(`${STATE}.shots.length`)
+  await stroke(samples, device)
+  const r = await waitFor(
+    `(() => { const s = ${STATE}; if (s.shots.length > ${before}) return "shot"; if (s.phase === "address" && s.fault && !s.swinging) return "fault"; return false })()`,
+    20000,
+  )
+  if (r === "fault") return { fault: await js(`${STATE}.fault`) }
+  await waitFor(`${STATE}.phase === "result"`, 60000)
+  return { shot: await js(`(() => { const r = ${STATE}.lastShot; return { prepared: r.prepared, flight: r.finish.result.flight, outcome: r.finish.outcome, latencyMs: r.latencyMs, device: r.trace.device } })()`) }
+}
+
+async function practiceSwing(samples, device = DEVICE) {
+  const before = await js(`${STATE}.practiceSwings.length`)
+  await stroke(samples, device)
+  await waitFor(`${STATE}.practiceSwings.length > ${before} || (${STATE}.practiceSwings.length === 5 && !${STATE}.swinging)`, 20000)
+  await sleep(150)
+  return js(`(() => { const p = ${STATE}.practiceSwings[0]; return { analysis: p.analysis, delivery: p.delivered && p.delivered.delivery, device: p.trace.device } })()`)
+}
+
+const DEV_NAME = { mouse: "Mouse", touch: "Touch", gamepad: "Gamepad" }
+
+// --- scenarios ----------------------------------------------------------------------------------
+
+async function playHole() {
+  const seed = process.env.SEED ?? "7"
+  await open(`seed=${seed}${process.env.Q ? "&" + process.env.Q : ""}`)
+  if (process.env.REC) await startRec()
+  await sleep(1500)
+  await shot("01-overview")
+  await enter()
+  const log2 = []
+  let n = 0
+  for (let guard = 0; guard < 40; guard++) {
+    const p = await waitFor(`(() => { const s = ${STATE}; return ["address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
+    if (p === "round-over") break
+    if (p === "holed") {
+      await sleep(2500)
+      await shot(`holed`)
+      await enter()
+      continue
+    }
+    await toAddress()
+    const s = await js(`(() => { const s = ${STATE}; return { aim: s.aim, ball: s.hole.ball, club: s.setup.club } })()`)
+    const bot = await js(`window.__magnus.game.sim.call({ cmd: "bot_shot", device: "${DEV_NAME[DEVICE]}", seed: ${1000 + n} })`)
+    const input = bot.input
+    await js(`window.__magnus.game.setClub(${JSON.stringify(input.setup.club)})`)
+    await js(`window.__magnus.game.resetSetup()`)
+    await js(`window.__magnus.game.nudgeAim(${((input.aim - s.aim) * 180) / Math.PI})`)
+    await sleep(900)
+    if (n === 0) await shot("02-address")
+    const r = await swing(input.trace.samples)
+    n++
+    if (r.fault) {
+      log("fault", r.fault)
+      continue
+    }
+    const sh = r.shot
+    const d = sh.prepared.delivered?.delivery
+    log2.push({ club: d?.club, lie: s.ball.lie, speed_mph: d && Math.round(d.speed * 2.237), carry_yd: Math.round(sh.flight.carry_m * 1.0936), total_yd: Math.round(sh.flight.total_m * 1.0936), end: sh.outcome.end, latencyMs: Math.round(sh.latencyMs * 10) / 10 })
+    log("shot", JSON.stringify(log2.at(-1)))
+    await sleep(1200)
+    if (n === 1) await shot("03-readout")
+    await sleep(800)
+    await enter()
+  }
+  await sleep(2500)
+  await shot("04-round-over")
+  if (process.env.REC) await stopRec(process.env.REC)
+  const final = await js(`(() => { const s = ${STATE}; return { phase: s.phase, card: s.card, stats: s.stats, m: window.__magnus.m() } })()`)
+  return { shots: log2, ...final }
+}
+
+async function effects() {
+  await open(`seed=${process.env.SEED ?? "11"}`)
+  await enter()
+  await toAddress()
+  const dev = DEVICE
+  // Gamepad strokes are faster: a stick snaps back about three times faster than a mouse.
+  const pace = dev === "gamepad" ? 0.4 : 1
+  await js(`window.__magnus.game.setClub("Iron7")`)
+  await js(`window.__magnus.game.setPractice(true)`)
+  await sleep(300)
+  const slow = await practiceSwing(synth({ downMs: 380 * pace, dt: dev === "mouse" ? 8 : 16.7 }))
+  const fast = await practiceSwing(synth({ downMs: 250 * pace, dt: dev === "mouse" ? 8 : 16.7 }))
+  const left = await practiceSwing(synth({ downMs: 300 * pace, dirDeg: -10, dt: dev === "mouse" ? 8 : 16.7 }))
+  const right = await practiceSwing(synth({ downMs: 300 * pace, dirDeg: 10, dt: dev === "mouse" ? 8 : 16.7 }))
+  await sleep(400)
+  await shot(`effects-practice-${dev}`)
+  await js(`window.__magnus.game.setPractice(false)`)
+  // Face open to the path (setup face +5°, a straight stroke): the ball should start right
+  // and curve right for a right-hander. Then the face closed.
+  await js(`window.__magnus.game.setSetup("face_deg", 5)`)
+  const open5 = await swing(synth({ downMs: 300 * pace, dt: dev === "mouse" ? 8 : 16.7 }))
+  await shot(`effects-shot-${dev}`)
+  await enter()
+  await toAddress()
+  await js(`window.__magnus.game.setClub("Iron7")`)
+  await js(`window.__magnus.game.setSetup("face_deg", -5)`)
+  const closed5 = await swing(synth({ downMs: 300 * pace, dt: dev === "mouse" ? 8 : 16.7 }))
+  const pick = (p) => p && { device: p.device, speed_mph: p.delivery && Math.round(p.delivery.speed * 2.237 * 10) / 10, path_deg: p.delivery && Math.round(p.delivery.path_deg * 100) / 100, face_deg: p.delivery && Math.round(p.delivery.face_deg * 100) / 100, tempo: p.analysis.tempo }
+  const pickShot = (r) =>
+    r.shot
+      ? { device: r.shot.device, face_deg: r.shot.prepared.delivered.delivery.face_deg, path_deg: r.shot.prepared.delivered.delivery.path_deg, start_deg: r.shot.prepared.launch.direction_deg, spin_axis_deg: r.shot.prepared.launch.spin_axis_deg, curve_m: r.shot.flight.curve_m, side_m: r.shot.flight.side_m, latencyMs: r.shot.latencyMs }
+      : r
+  const res = { device: dev, slow: pick(slow), fast: pick(fast), left: pick(left), right: pick(right), faceOpen: pickShot(open5), faceClosed: pickShot(closed5) }
+  res.checks = {
+    fasterStrokeMoreSpeed: res.fast.speed_mph > res.slow.speed_mph,
+    strokeRightPathRight: res.right.path_deg > res.left.path_deg,
+    openFaceCurvesRight: !!(res.faceOpen.curve_m > 0 && res.faceOpen.spin_axis_deg > 0),
+    closedFaceCurvesLeft: !!(res.faceClosed.curve_m < 0 && res.faceClosed.spin_axis_deg < 0),
+    devicesRead: [res.slow.device, res.faceOpen.device].every((d) => d === DEV_NAME[dev]),
+  }
+  return res
+}
+
+async function load() {
+  await send("Network.enable")
+  await send("Network.setCacheDisabled", { cacheDisabled: true })
+  await send("Network.emulateNetworkConditions", { offline: false, latency: 20, downloadThroughput: (50e6 / 8) | 0, uploadThroughput: (10e6 / 8) | 0 })
+  const t0 = performance.now()
+  await send("Page.navigate", { url: baseUrl })
+  await waitFor(`(() => { const s = ${STATE}; return s && s.phase === "overview" })()`, 120000, 50)
+  const tOverview = performance.now() - t0
+  await enter()
+  await waitFor(`(() => { const s = ${STATE}; return s && s.phase === "address" && window.__magnus.game.input.enabled })()`, 30000, 50)
+  const tSwing = performance.now() - t0
+  const bytes = net.bytes
+  const byType = {}
+  for (const r of net.requests) byType[r.type] = (byType[r.type] ?? 0) + r.bytes
+  const big = [...net.requests].sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((r) => ({ url: r.url.replace(/^https?:\/\/[^/]+/, ""), kb: Math.round(r.bytes / 1024) }))
+  return { msToHoleReady: Math.round(tOverview), msToFirstSwing: Math.round(tSwing), bytesBeforeFirstShot: bytes, mb: Math.round((bytes / 1e6) * 100) / 100, byType, biggest: big }
+}
+
+try {
+  let out
+  if (scenario === "hole") out = await playHole()
+  else if (scenario === "effects") out = await effects()
+  else if (scenario === "load") out = await load()
+  else throw new Error(`unknown scenario ${scenario}`)
+  console.log(JSON.stringify(out, null, 1))
+  done(0)
+} catch (e) {
+  console.error(e)
+  try {
+    await shot("error")
+    console.error("state:", JSON.stringify(await js(`(() => { const s = ${STATE}; return s && { phase: s.phase, error: s.error, fault: s.fault, stage: s.stage } })()`)))
+  } catch {}
+  done(1)
+}

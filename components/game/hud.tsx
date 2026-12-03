@@ -1,0 +1,821 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+import { useSyncExternalStore } from "react"
+import {
+  ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, EyeIcon, Loader2Icon, MenuIcon, MinusIcon, PlusIcon,
+  RotateCcwIcon, SlidersHorizontalIcon, TriangleAlertIcon, WavesIcon,
+} from "lucide-react"
+import type { Difficulty, Game, GameState, HoleMeta } from "@/game/play"
+import { SETUP_LIMITS } from "@/game/play"
+import type { ClubId, P2 } from "@/game/types"
+import { BAG, CLUB_LABEL, CLUB_SHORT, LIE_LABEL } from "@/game/types"
+import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
+import { Toggle } from "@/components/ui/toggle"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import {
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { cn } from "@/lib/utils"
+import { ft, markOf, mph, parText, rl, scoreName, toPar, windFrom, yd } from "./format"
+import { Readout, outcomeLine } from "./readout"
+import { Strobe } from "./strobe"
+
+export function useGame(game: Game) {
+  return useSyncExternalStore(game.subscribe, game.get, game.get)
+}
+
+const DEG = 180 / Math.PI
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+/** The aim's offset from the line the caddie would take: the hole's aim point off the tee, else the pin. */
+function aimOffset(s: GameState) {
+  const hs = s.hole
+  const pin = s.pin
+  if (!hs || !pin) return 0
+  const a = s.info?.spec.aim
+  const t: P2 = hs.ball.lie === "Tee" && a ? a : pin
+  return wrap(s.aim - Math.atan2(t[1] - hs.ball.p[1], t[0] - hs.ball.p[0])) * DEG
+}
+
+function toPin(s: GameState) {
+  const hs = s.hole
+  const pin = s.pin
+  if (!hs || !pin) return null
+  return Math.hypot(pin[0] - hs.ball.p[0], pin[1] - hs.ball.p[1])
+}
+
+// --- the score bug (top-left) ---------------------------------------------------------------
+
+function ScoreBug({ s, meta }: { s: GameState; meta: HoleMeta | null }) {
+  const hs = s.hole
+  if (!hs) return null
+  const n = toPar(s.card)
+  const played = s.card?.scores.length ?? 0
+  return (
+    <section aria-label="Score" className="plate pointer-events-auto flex items-stretch overflow-hidden">
+      <div className="grid min-w-14 place-items-center bg-hud-raised px-3 py-2">
+        <span className="sr-only">Hole</span>
+        <span className="wide nums text-2xl leading-none font-bold">{hs.number}</span>
+      </div>
+      <div className="grid content-center gap-0.5 px-3 py-2">
+        <p className="wide nums text-sm leading-none font-bold">
+          Par {hs.par}
+          {meta && <span className="font-normal text-muted-foreground"> · {yd(meta.length_m)} yd</span>}
+        </p>
+        <p className="text-xs leading-none text-muted-foreground">{meta?.name ?? s.course.name}</p>
+      </div>
+      <div className="grid min-w-16 content-center justify-items-end gap-0.5 border-l px-3 py-2">
+        <span className="sr-only">Score to par</span>
+        <span className={cn("wide nums text-xl leading-none font-bold", n < 0 && "text-score-under")}>{parText(n)}</span>
+        <span className="nums text-xs leading-none text-muted-foreground">
+          {hs.holed || hs.picked_up ? `thru ${played}` : `shot ${hs.strokes + 1}`}
+        </span>
+      </div>
+    </section>
+  )
+}
+
+// --- the shot plate (bottom-left) ------------------------------------------------------------
+
+function WindArrow({ s }: { s: GameState }) {
+  const c = s.caddie
+  const speed = c ? c.wind_ms : s.conditions.wind.speed10
+  // Screen-up is the aim line; the arrow points where the wind is going.
+  const ang = c ? Math.atan2(c.cross_ms, -c.head_ms) : wrap(s.conditions.wind.toward - s.aim)
+  const calm = speed < 0.8
+  const label = calm
+    ? "Wind calm"
+    : `Wind ${mph(speed)} mph from the ${windFrom(s.conditions.wind.toward)}${c ? `, ${c.head_ms > 0.6 ? "into you" : c.head_ms < -0.6 ? "helping" : "across"}` : ""}`
+  return (
+    <div className="flex items-center gap-2" role="img" aria-label={label}>
+      <span className="grid size-8 place-items-center rounded-full bg-hud-raised">
+        {calm ? (
+          <WavesIcon aria-hidden className="size-4 text-muted-foreground" />
+        ) : (
+          <ArrowUpIcon aria-hidden className="size-4" style={{ rotate: `${ang * DEG}deg` }} />
+        )}
+      </span>
+      <span className="wide nums text-sm font-bold">{calm ? "Calm" : `${mph(speed)} mph`}</span>
+    </div>
+  )
+}
+
+function ClubPicker({ s, game, className }: { s: GameState; game: Game; className?: string }) {
+  const read = s.caddie?.clubs
+  return (
+    <Select<ClubId>
+      value={s.setup.club}
+      onValueChange={(v) => v && game.setClub(v)}
+      disabled={s.phase !== "address"}
+      items={BAG.map((c) => ({ value: c, label: CLUB_LABEL[c] }))}
+    >
+      <SelectTrigger aria-label="Club" className={cn("min-w-36 bg-hud-raised font-bold", className)}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {BAG.map((c) => {
+          const r = read?.find((x) => x.club === c)
+          return (
+            <SelectItem key={c} value={c}>
+              <span className="min-w-28">{CLUB_LABEL[c]}</span>
+              {r && c !== "Putter" && <span className="nums text-muted-foreground">{yd(r.today_m ?? r.still_m)} yd</span>}
+            </SelectItem>
+          )
+        })}
+      </SelectContent>
+    </Select>
+  )
+}
+
+function ShotFacts({ s }: { s: GameState }) {
+  const hs = s.hole
+  const d = toPin(s)
+  if (!hs || d === null) return null
+  const green = hs.ball.surface === "Green"
+  const c = s.caddie
+  return (
+    <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-sm">
+      <dt className="text-muted-foreground">Lie</dt>
+      <dd className="font-bold">{LIE_LABEL[hs.ball.lie]}</dd>
+      <dt className="text-muted-foreground">To the pin</dt>
+      <dd className="wide nums font-bold">{green ? `${ft(d)} ft` : `${yd(d)} yd`}</dd>
+      {c && !green && s.difficulty !== "tour" && (
+        <>
+          <dt className="text-muted-foreground">Plays like</dt>
+          <dd className="wide nums font-bold">{yd(c.plays_like_m)} yd</dd>
+        </>
+      )}
+    </dl>
+  )
+}
+
+// --- setup ------------------------------------------------------------------------------------
+
+type SetupKey = keyof typeof SETUP_LIMITS
+const SETUP_ROWS: { key: SetupKey; label: string; less: string; more: string; fmt: (v: number) => string }[] = [
+  { key: "face_deg", label: "Clubface", less: "Close the face 1°", more: "Open the face 1°", fmt: (v) => (v === 0 ? "Square" : rl(v, 0)) },
+  { key: "body_deg", label: "Body line", less: "Aim your body 1° left", more: "Aim your body 1° right", fmt: (v) => (v === 0 ? "Square" : rl(v, 0)) },
+  {
+    key: "ball_pos", label: "Ball position", less: "Move the ball back", more: "Move the ball forward",
+    fmt: (v) => (v === 0 ? "Standard" : `${Math.abs(v * 6).toFixed(0)} cm ${v > 0 ? "forward" : "back"}`),
+  },
+  {
+    key: "stance_width", label: "Stance width", less: "Narrow the stance", more: "Widen the stance",
+    fmt: (v) => (["Very narrow", "Narrow", "Standard", "Wide", "Very wide"][v + 2] ?? String(v)),
+  },
+  {
+    key: "stance_open_deg", label: "Stance", less: "Close the stance 2°", more: "Open the stance 2°",
+    fmt: (v) => (v === 0 ? "Square" : `${Math.abs(v)}° ${v > 0 ? "open" : "closed"}`),
+  },
+  {
+    key: "weight", label: "Weight", less: "Weight back", more: "Weight forward",
+    fmt: (v) => (v === 0 ? "Centred" : `${Math.round(Math.abs(v) * 100)}% ${v > 0 ? "forward" : "back"}`),
+  },
+  {
+    key: "grip_down_in", label: "Grip down", less: "Grip up the club", more: "Grip down the club",
+    fmt: (v) => (v === 0 ? "Full length" : `${v} in`),
+  },
+]
+
+function Stepper({
+  label, value, less, more, onLess, onMore, disabled, lessDisabled, moreDisabled,
+}: {
+  label: string; value: string; less: string; more: string; onLess: () => void; onMore: () => void
+  disabled: boolean; lessDisabled: boolean; moreDisabled: boolean
+}) {
+  return (
+    <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+      <div className="grid gap-0.5">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        <output className="wide nums text-sm font-bold" aria-live="off">{value}</output>
+      </div>
+      <div className="flex gap-1">
+        <Button variant="secondary" size="icon" aria-label={less} onClick={onLess} disabled={disabled || lessDisabled}>
+          <MinusIcon aria-hidden />
+        </Button>
+        <Button variant="secondary" size="icon" aria-label={more} onClick={onMore} disabled={disabled || moreDisabled}>
+          <PlusIcon aria-hidden />
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function SetupControls({ s, game }: { s: GameState; game: Game }) {
+  const off = aimOffset(s)
+  const dis = s.phase !== "address"
+  const setup = s.setup
+  const putt = setup.club === "Putter"
+  const changed = SETUP_ROWS.some((r) => setup[r.key] !== 0)
+  return (
+    <div className="grid gap-3">
+      <Stepper
+        label="Aim"
+        value={Math.abs(off) < 0.5 ? "At the target" : `${rl(off, 0)} of the target`}
+        less="Aim 1° left"
+        more="Aim 1° right"
+        onLess={() => game.nudgeAim(-1)}
+        onMore={() => game.nudgeAim(1)}
+        disabled={dis}
+        lessDisabled={false}
+        moreDisabled={false}
+      />
+      {SETUP_ROWS.filter((r) => !putt || r.key === "face_deg" || r.key === "ball_pos").map((r) => {
+        const [lo, hi, step] = SETUP_LIMITS[r.key]
+        const v = setup[r.key] as number
+        return (
+          <Stepper
+            key={r.key}
+            label={r.label}
+            value={r.fmt(v)}
+            less={r.less}
+            more={r.more}
+            onLess={() => game.setSetup(r.key, v - step)}
+            onMore={() => game.setSetup(r.key, v + step)}
+            disabled={dis}
+            lessDisabled={v <= lo}
+            moreDisabled={v >= hi}
+          />
+        )
+      })}
+      <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => game.resetSetup()} disabled={dis || !changed}>
+        <RotateCcwIcon aria-hidden data-icon="inline-start" />
+        Standard setup
+      </Button>
+    </div>
+  )
+}
+
+// --- the strobe plate (bottom-centre) ----------------------------------------------------------
+
+function tempoLine(a: { tempo: number; back_ms: number; down_ms: number }) {
+  return `${a.tempo.toFixed(1)} : 1 · ${(a.back_ms / 1000).toFixed(2)} s back · ${(a.down_ms / 1000).toFixed(2)} s down`
+}
+
+function StrobePlate({ s }: { s: GameState }) {
+  const shot = s.lastShot
+  const practice = s.practice ? s.practiceSwings[0] ?? null : null
+  const showLive = s.swinging || (s.phase === "address" && s.live.length > 1 && !practice)
+  const samples = showLive ? s.live : practice ? practice.trace.samples : shot ? shot.trace.samples : []
+  if (samples.length < 2) return null
+  const analysis = showLive ? null : practice ? practice.analysis : shot ? shot.prepared.analysis : null
+  const face = showLive ? null : practice ? practice.delivered?.delivery.face_deg ?? null : shot?.prepared.delivered?.delivery.face_deg ?? null
+  const title = s.swinging ? "Swinging" : practice ? "Practice swing" : "Your swing"
+  return (
+    <figure className="plate pointer-events-none grid w-44 gap-1 p-2 sm:w-52" aria-label={title}>
+      <Strobe
+        samples={samples}
+        analysis={analysis}
+        faceDeg={face}
+        className="h-40 w-full sm:h-48"
+        label={analysis ? `Swing trace: ${tempoLine(analysis)}` : "Swing trace, live"}
+      />
+      <figcaption className="nums text-center text-xs text-muted-foreground">
+        {analysis && analysis.fault === null ? tempoLine(analysis) : title}
+      </figcaption>
+    </figure>
+  )
+}
+
+function PracticeList({ s }: { s: GameState }) {
+  if (!s.practice || s.practiceSwings.length === 0) return null
+  const max = Math.max(...s.practiceSwings.map((p) => p.analysis.back_ms + p.analysis.down_ms), 1)
+  return (
+    <section aria-label="Practice swings" className="plate pointer-events-auto grid gap-2 p-3">
+      <h2 className="text-xs text-muted-foreground">Practice swings, newest first</h2>
+      <ol className="grid gap-2">
+        {s.practiceSwings.map((p, i) => {
+          const a = p.analysis
+          const ok = a.fault === null
+          return (
+            <li key={i} className="grid gap-1">
+              <div className="flex h-2 overflow-hidden rounded-xs bg-hud-raised" aria-hidden>
+                <span className="bg-muted-foreground" style={{ width: `${(a.back_ms / max) * 100}%` }} />
+                <span className="bg-foreground" style={{ width: `${(a.down_ms / max) * 100}%` }} />
+              </div>
+              <p className="nums text-xs">
+                {ok ? (
+                  <>
+                    <span className="font-bold">{a.tempo.toFixed(1)} : 1</span>
+                    {p.delivered && <span className="text-muted-foreground"> · {mph(p.delivered.delivery.speed)} mph</span>}
+                    {p.delivered && <span className="text-muted-foreground"> · path {rl(p.delivered.delivery.path_deg, 0)}</span>}
+                  </>
+                ) : (
+                  <span className="text-muted-foreground">Not a full swing</span>
+                )}
+              </p>
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
+// --- help -------------------------------------------------------------------------------------
+
+export function HowToSwing() {
+  return (
+    <div className="grid gap-4 text-sm">
+      <section className="grid gap-1">
+        <h3 className="font-bold">Mouse or trackpad</h3>
+        <p>
+          Press anywhere on the course, pull back (down the screen) to take the club back, then push up through where you
+          started. How fast you push is club speed. Which way you push is the path. How you turn at the top sets tempo and
+          the face. There is no meter: the stroke is the swing.
+        </p>
+      </section>
+      <section className="grid gap-1">
+        <h3 className="font-bold">Touch</h3>
+        <p>The same stroke with a finger, on the lower half of the screen.</p>
+      </section>
+      <section className="grid gap-1">
+        <h3 className="font-bold">Gamepad</h3>
+        <p>
+          Pull the left stick back, then push it through. Hold the left trigger to hold the face open, the right trigger to
+          close it, for shaped shots.
+        </p>
+      </section>
+      <section className="grid gap-1">
+        <h3 className="font-bold">Keyboard</h3>
+        <p>
+          Hold <Kbd>Space</Kbd> to swing back and release to swing through: a smooth, repeatable swing for players who
+          can&apos;t drag. It is a stock swing, so it never counts in ranked play.
+        </p>
+        <ul className="grid gap-1 text-muted-foreground">
+          <li><Kbd>←</Kbd> <Kbd>→</Kbd> aim (hold <Kbd>Shift</Kbd> for 5°)</li>
+          <li><Kbd>[</Kbd> <Kbd>]</Kbd> change club</li>
+          <li><Kbd>P</Kbd> practice swings · <Kbd>L</Kbd> look at the lie · <Kbd>F</Kbd> first person</li>
+          <li><Kbd>Enter</Kbd> walk on</li>
+        </ul>
+      </section>
+    </div>
+  )
+}
+
+// --- the menu (top-right) --------------------------------------------------------------------
+
+const DIFFICULTY: { v: Difficulty; label: string; hint: string }[] = [
+  { v: "learn", label: "Learn", hint: "Aim line, path trail, putt preview" },
+  { v: "amateur", label: "Amateur", hint: "Caddie club and read" },
+  { v: "tour", label: "Tour", hint: "No help on screen" },
+]
+
+const TEE_TIMES: [number, string][] = [
+  [7 + 40 / 60, "07:40"],
+  [11 + 20 / 60, "11:20"],
+  [14, "14:00"],
+  [16 + 20 / 60, "16:20"],
+  [18 + 40 / 60, "18:40"],
+]
+
+function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () => void }) {
+  const tee = TEE_TIMES.reduce((a, b) => (Math.abs(b[0] - s.teeTime) < Math.abs(a[0] - s.teeTime) ? b : a))
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="secondary" size="icon" aria-label="Menu" className="pointer-events-auto bg-hud shadow-border" />}>
+        <MenuIcon aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuItem onClick={onHelp}>
+          <CircleHelpIcon aria-hidden />
+          How to swing
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Help on screen</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={s.difficulty} onValueChange={(v) => game.setDifficulty(v as Difficulty)}>
+            {DIFFICULTY.map((d) => (
+              <DropdownMenuRadioItem key={d.v} value={d.v}>
+                <span className="grid">
+                  <span>{d.label}</span>
+                  <span className="text-xs text-muted-foreground">{d.hint}</span>
+                </span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Camera</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={s.camStyle} onValueChange={(v) => game.setCamStyle(v as GameState["camStyle"])}>
+            <DropdownMenuRadioItem value="broadcast">Broadcast: cut to the landing</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="follow">Follow the ball</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <DropdownMenuCheckboxItem checked={s.firstPerson} onCheckedChange={(v) => game.setFirstPerson(!!v)}>
+            First person at address
+          </DropdownMenuCheckboxItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Tee time (sets the sun)</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={String(tee[0])} onValueChange={(v) => game.setTeeTime(Number(v))}>
+            {TEE_TIMES.map(([h, l]) => (
+              <DropdownMenuRadioItem key={l} value={String(h)}>
+                <span className="nums">{l}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => void game.replay()}>
+          <RotateCcwIcon aria-hidden />
+          Play the hole again
+        </DropdownMenuItem>
+        <DropdownMenuItem render={<Link href="/" />}>
+          <ChevronLeftIcon aria-hidden />
+          Back to the title
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+// --- the card ----------------------------------------------------------------------------------
+
+function ScoreMark({ score, par }: { score: number; par: number }) {
+  const m = markOf(score, par)
+  const under = m === "eagle" || m === "birdie"
+  return (
+    <span
+      className={cn(
+        "wide nums relative inline-grid size-8 place-items-center font-bold",
+        under && "text-score-under",
+        m === "birdie" && "rounded-full ring-[1.5px] ring-current",
+        m === "eagle" && "rounded-full ring-[1.5px] ring-current outline-[1.5px] outline-offset-2 outline-current outline",
+        m === "bogey" && "rounded-xs ring-[1.5px] ring-current",
+        m === "double" && "rounded-xs ring-[1.5px] ring-current outline-[1.5px] outline-offset-2 outline-current outline",
+      )}
+    >
+      {score}
+    </span>
+  )
+}
+
+function Card({ s }: { s: GameState }) {
+  const c = s.card
+  if (!c || c.scores.length === 0) return null
+  const total = c.scores.reduce((a, b) => a + b, 0)
+  const par = c.pars.slice(0, c.scores.length).reduce((a, b) => a + b, 0)
+  return (
+    <table className="w-full text-sm">
+      <caption className="sr-only">Scorecard</caption>
+      <thead>
+        <tr className="border-b text-xs text-muted-foreground">
+          <th scope="row" className="py-1 text-left font-normal">Hole</th>
+          {c.scores.map((_, i) => (
+            <th key={i} scope="col" className="nums py-1 font-normal">{c.holes[i]}</th>
+          ))}
+          <th scope="col" className="py-1 text-right font-normal">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr className="border-b text-muted-foreground">
+          <th scope="row" className="py-1 text-left font-normal">Par</th>
+          {c.scores.map((_, i) => (
+            <td key={i} className="nums py-1 text-center">{c.pars[i]}</td>
+          ))}
+          <td className="nums py-1 text-right">{par}</td>
+        </tr>
+        <tr>
+          <th scope="row" className="py-2 text-left font-normal text-muted-foreground">Score</th>
+          {c.scores.map((sc, i) => (
+            <td key={i} className="py-2 text-center">
+              <ScoreMark score={sc} par={c.pars[i]} />
+            </td>
+          ))}
+          <td className={cn("wide nums py-2 text-right text-lg font-bold", total < par && "text-score-under")}>
+            {total} <span className="text-sm font-normal">({parText(total - par)})</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  )
+}
+
+// --- the HUD ------------------------------------------------------------------------------------
+
+function CenterBottom({ children }: { children: React.ReactNode }) {
+  return <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2 sm:bottom-6">{children}</div>
+}
+
+function continueLabel(s: GameState) {
+  const f = s.lastShot?.finish
+  if (!f) return "Walk on"
+  if (f.hole.holed || f.hole.picked_up) return "Finish the hole"
+  return "Walk to the ball"
+}
+
+export function Hud({ game, showStats }: { game: Game; showStats: boolean }) {
+  const s = useGame(game)
+  const [help, setHelp] = React.useState(false)
+  const [setupOpen, setSetupOpen] = React.useState(false)
+  const meta = s.holes.find((h) => h.number === s.hole?.number) ?? null
+  const address = s.phase === "address"
+  const hs = s.hole
+  const club = s.setup.club
+
+  if (s.phase === "no-gpu") return <NoGpu />
+
+  const toggles = (
+    <div className="flex flex-wrap gap-1">
+      <Toggle size="sm" variant="outline" pressed={s.practice} onPressedChange={(p) => game.setPractice(p)} disabled={!address}>
+        Practice swing
+      </Toggle>
+      <Toggle size="sm" variant="outline" pressed={s.lieView} onPressedChange={(p) => game.setLieView(p)} disabled={!address}>
+        <EyeIcon aria-hidden data-icon="inline-start" />
+        Look at the lie
+      </Toggle>
+    </div>
+  )
+
+  const shotPlate = (
+    <div className="grid gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <ClubPicker s={s} game={game} />
+        <WindArrow s={s} />
+      </div>
+      <ShotFacts s={s} />
+      {s.difficulty !== "tour" && s.caddie && club !== "Putter" && (
+        <p className="border-t pt-2 text-sm">
+          <span className="sr-only">Caddie: </span>
+          {s.caddie.line}
+        </p>
+      )}
+      {s.practice && (
+        <p className="border-t pt-2 text-sm text-muted-foreground">Practice swings don&apos;t count. Turn practice off to hit the shot.</p>
+      )}
+    </div>
+  )
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 select-none">
+      <h1 className="sr-only">
+        {s.course.name}
+        {hs ? `, hole ${hs.number}` : ""}
+      </h1>
+
+      {/* top-left: the score bug */}
+      <div className="absolute top-2 left-2 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2 sm:top-4 sm:left-4">
+        {hs && s.phase !== "loading" && <ScoreBug s={s} meta={meta} />}
+        {/* phones: the shot plate and setup live in a bottom sheet */}
+        {address && (
+          <Sheet>
+            <SheetTrigger
+              render={
+                <Button variant="secondary" className="pointer-events-auto bg-hud shadow-border sm:hidden">
+                  <SlidersHorizontalIcon aria-hidden data-icon="inline-start" />
+                  <span className="font-bold">{CLUB_SHORT[club]}</span>
+                  <span className="nums text-muted-foreground">
+                    {(() => {
+                      const d = toPin(s)
+                      return d === null ? "" : hs?.ball.surface === "Green" ? `${ft(d)} ft` : `${yd(d)} yd`
+                    })()}
+                  </span>
+                  <span>Club and setup</span>
+                </Button>
+              }
+            />
+            <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto overscroll-contain bg-hud p-4">
+              <SheetTitle>Club and setup</SheetTitle>
+              <SheetDescription className="sr-only">Choose a club, read the shot and set up to the ball.</SheetDescription>
+              {shotPlate}
+              {toggles}
+              <SetupControls s={s} game={game} />
+            </SheetContent>
+          </Sheet>
+        )}
+        <div className="sm:hidden">
+          <PracticeList s={s} />
+        </div>
+      </div>
+
+      {/* top-right: the menu */}
+      <div className="absolute top-2 right-2 flex gap-2 sm:top-4 sm:right-4">
+        <GameMenu s={s} game={game} onHelp={() => setHelp(true)} />
+      </div>
+
+      {/* faults: an empty live region until there is something to say */}
+      <div role="status" className="absolute inset-x-0 top-20 flex justify-center px-2 sm:top-24">
+        {s.fault && (
+          <p className="plate pointer-events-auto flex max-w-md items-start gap-2 p-3 text-sm">
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {s.fault}
+          </p>
+        )}
+      </div>
+
+      {/* bottom-left (wider screens): the shot plate */}
+      {address && (
+        <div className="absolute bottom-4 left-4 hidden w-80 gap-2 sm:grid">
+          <PracticeList s={s} />
+          <section aria-label="Shot" className="plate pointer-events-auto grid gap-3 p-3">
+            {shotPlate}
+            <div className="flex flex-wrap gap-1">
+              {toggles}
+              <Toggle size="sm" variant="outline" pressed={setupOpen} onPressedChange={setSetupOpen}>
+                <SlidersHorizontalIcon aria-hidden data-icon="inline-start" />
+                Setup
+              </Toggle>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* right (wider screens): setup at address */}
+      {address && setupOpen && (
+        <section aria-label="Setup" className="plate pointer-events-auto absolute top-16 right-4 hidden max-h-[calc(100%-5rem)] w-80 overflow-y-auto overscroll-contain p-3 sm:block">
+          <h2 className="mb-3 text-sm font-bold">Setup for the {CLUB_LABEL[club].toLowerCase()}</h2>
+          <SetupControls s={s} game={game} />
+        </section>
+      )}
+
+      {/* the swing prompt, before the first swing of the round */}
+      {address && !s.swinging && s.shots.length === 0 && s.live.length < 2 && s.practiceSwings.length === 0 && (
+        <CenterBottom>
+          <p className="plate max-w-sm p-3 text-center text-sm">
+            <span className="max-sm:hidden">Press and pull back to take the club back, then push up through the ball. </span>
+            <span className="sm:hidden">Swing on the lower half: drag down, then push up through the ball. </span>
+            <span className="text-muted-foreground max-sm:hidden">
+              Or hold <Kbd>Space</Kbd> and release.
+            </span>
+          </p>
+        </CenterBottom>
+      )}
+
+      {/* bottom-centre: the strobe trace */}
+      {(address || s.phase === "flight" || s.phase === "result") && (
+        <div className="pointer-events-none absolute bottom-3 flex justify-center max-sm:inset-x-0 sm:right-4 sm:bottom-4 sm:left-[22rem] lg:inset-x-0">
+          <StrobePlate s={s} />
+        </div>
+      )}
+
+      {/* right: the readout after a shot */}
+      {s.phase === "result" && s.lastShot && (
+        <section
+          aria-label="Shot result"
+          className="plate-raised pointer-events-auto absolute inset-x-2 bottom-2 grid max-h-[62dvh] gap-4 overflow-y-auto overscroll-contain p-4 sm:inset-x-auto sm:top-16 sm:right-4 sm:bottom-auto sm:max-h-[calc(100%-5rem)] sm:w-[22rem]"
+        >
+          <p className="enter text-base font-bold">{outcomeLine(s.lastShot, s.pin)}</p>
+          <Readout shot={s.lastShot} leftHanded={s.setup.left_handed} />
+          <Button autoFocus className="enter" style={{ "--stagger": 3 } as React.CSSProperties} onClick={() => void game.next()}>
+            {continueLabel(s)}
+            <ChevronRightIcon aria-hidden data-icon="inline-end" />
+          </Button>
+        </section>
+      )}
+
+      {/* the hole from above, before the walk to the tee */}
+      {s.phase === "overview" && hs && (
+        <CenterBottom>
+          <section aria-labelledby="overview-title" className="plate-raised enter pointer-events-auto grid w-full max-w-md gap-3 p-6">
+            <p className="text-sm text-muted-foreground">{s.course.name}</p>
+            <h2 id="overview-title" className="wide text-3xl leading-tight font-bold">
+              Hole {hs.number}
+              {meta ? `, ${meta.name}` : ""}
+            </h2>
+            <p className="wide nums text-sm">
+              Par {hs.par}
+              {meta ? ` · ${yd(meta.length_m)} yd` : ""} · greens at {s.conditions.stimp.toFixed(1)}
+            </p>
+            <WindArrow s={s} />
+            <Button autoFocus onClick={() => void game.next()}>
+              Walk to the tee
+              <ChevronRightIcon aria-hidden data-icon="inline-end" />
+            </Button>
+          </section>
+        </CenterBottom>
+      )}
+
+      {/* holed */}
+      {s.phase === "holed" && hs && (
+        <CenterBottom>
+          <section aria-labelledby="holed-title" className="plate-raised enter pointer-events-auto grid w-full max-w-md gap-3 p-6">
+            <h2 id="holed-title" className={cn("wide text-3xl font-bold", hs.strokes < hs.par && "text-score-under")}>
+              {scoreName(hs.strokes, hs.par)}
+            </h2>
+            <p className="nums text-sm text-muted-foreground">
+              {hs.strokes} {hs.strokes === 1 ? "stroke" : "strokes"} · {hs.putts} {hs.putts === 1 ? "putt" : "putts"}
+              {hs.penalties ? ` · ${hs.penalties} penalty` : ""}
+            </p>
+            <Card s={s} />
+            <Button autoFocus onClick={() => void game.next()}>
+              Next hole
+              <ChevronRightIcon aria-hidden data-icon="inline-end" />
+            </Button>
+          </section>
+        </CenterBottom>
+      )}
+
+      {/* round over */}
+      {s.phase === "round-over" && hs && (
+        <CenterBottom>
+          <section aria-labelledby="over-title" className="plate-raised enter pointer-events-auto grid w-full max-w-lg gap-4 p-6">
+            <h2 id="over-title" className={cn("wide text-3xl font-bold", hs.strokes < hs.par && "text-score-under")}>
+              {s.card && s.card.scores.length === 1 ? scoreName(hs.strokes, hs.par) : "Round complete"}
+            </h2>
+            <Card s={s} />
+            <div className="flex flex-wrap gap-2">
+              <Button autoFocus onClick={() => void game.replay()}>
+                <RotateCcwIcon aria-hidden data-icon="inline-start" />
+                Play it again
+              </Button>
+              <Button variant="secondary" render={<Link href="/" />} nativeButton={false}>
+                Back to the title
+              </Button>
+            </div>
+          </section>
+        </CenterBottom>
+      )}
+
+      {/* loading */}
+      {s.phase === "loading" && (
+        <div className="pointer-events-auto absolute inset-0 grid place-items-center bg-background">
+          <div role="status" className="plate flex items-center gap-3 p-4 text-sm">
+            <Loader2Icon aria-hidden className="size-4 motion-safe:animate-spin" />
+            {s.stage || "Loading"}
+          </div>
+        </div>
+      )}
+
+      {/* errors */}
+      {s.phase === "error" && (
+        <div className="pointer-events-auto absolute inset-0 grid place-items-center bg-background p-4">
+          <section aria-labelledby="error-title" className="plate-raised grid max-w-md gap-3 p-6">
+            <h2 id="error-title" className="flex items-center gap-2 text-xl font-bold">
+              <TriangleAlertIcon aria-hidden className="size-5" />
+              The course didn&apos;t load
+            </h2>
+            <p className="text-sm">Something failed while setting up the hole. Reloading usually fixes it.</p>
+            <p className="font-mono text-xs break-words text-muted-foreground">{s.error}</p>
+            <Button onClick={() => window.location.reload()}>Reload</Button>
+          </section>
+        </div>
+      )}
+
+      {showStats && <StatsPlate s={s} />}
+
+      <Dialog open={help} onOpenChange={setHelp}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto overscroll-contain">
+          <DialogHeader>
+            <DialogTitle>How to swing</DialogTitle>
+            <DialogDescription>Your hands are the skill. Every number comes from the stroke you make.</DialogDescription>
+          </DialogHeader>
+          <HowToSwing />
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function StatsPlate({ s }: { s: GameState }) {
+  const st = s.stats
+  return (
+    <dl className="plate nums pointer-events-none absolute right-2 bottom-2 grid grid-cols-[auto_auto] gap-x-3 p-2 text-xs max-sm:top-16 max-sm:bottom-auto">
+      <dt className="text-muted-foreground">Renderer</dt>
+      <dd>{st.backend ?? "–"}</dd>
+      <dt className="text-muted-foreground">Frame</dt>
+      <dd>
+        {st.frameMs} ms · {st.fps} fps
+      </dd>
+      <dt className="text-muted-foreground">Resolution</dt>
+      <dd>{Math.round(st.ratio * 100)}%</dd>
+      <dt className="text-muted-foreground">Physics</dt>
+      <dd>
+        {st.physicsMs} ms (max {st.physicsMax})
+      </dd>
+      <dt className="text-muted-foreground">Input to launch</dt>
+      <dd>{st.latencyMs === null ? "–" : `${Math.round(st.latencyMs)} ms`}</dd>
+    </dl>
+  )
+}
+
+export function NoGpu() {
+  return (
+    <main className="pointer-events-auto absolute inset-0 grid place-items-center overflow-y-auto bg-background p-4">
+      <section aria-labelledby="nogpu-title" className="plate-raised grid max-w-lg gap-4 p-6">
+        <h1 id="nogpu-title" className="wide text-2xl font-bold">
+          This browser can&apos;t draw the course
+        </h1>
+        <p>
+          Magnus draws the course with WebGPU or WebGL2, and this browser has neither switched on. Hardware acceleration may
+          be turned off in its settings, or the device may be too old.
+        </p>
+        <p className="text-sm text-muted-foreground">
+          Chrome, Edge, Safari and Firefox from the last few years all work. Nothing was saved or sent.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button render={<Link href="/" />} nativeButton={false}>
+            Back to the title
+          </Button>
+        </div>
+      </section>
+    </main>
+  )
+}

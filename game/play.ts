@@ -1,0 +1,619 @@
+// The round, as a state machine the HUD subscribes to: load → overview → address → swing →
+// flight → result → walk to the ball → … → holed. The sim (in its worker) is the authority on
+// every number; this file only sequences it, draws it and keeps the budget measurements.
+
+import * as THREE from "three/webgpu"
+import courseJson from "@/data/courses/gannet-head.json"
+import { SimClient } from "./sim/client"
+import { World, type Backend } from "./render/world"
+import { SwingInput, type SwingDone } from "./input/swing"
+import { CHAMPIONSHIP_DATE, FREE_PLAYER, freePlayConditions } from "./conditions"
+import type {
+  Analysis, Ball, CaddieRead, Card, ClubId, Conditions, CourseSpec, Delivered, Device, HoleInfo, HoleState, P2, Prepared,
+  Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, V3,
+} from "./types"
+import { BAG } from "./types"
+
+export const COURSE = courseJson as unknown as CourseSpec
+
+export type Phase = "loading" | "overview" | "address" | "flight" | "result" | "holed" | "round-over" | "error" | "no-gpu"
+export type Difficulty = "learn" | "amateur" | "tour"
+export type CamStyle = "broadcast" | "follow"
+
+export type ShotRecord = { prepared: Prepared; finish: ShotFinish; trace: Trace; latencyMs: number; caddie: CaddieRead | null }
+export type PracticeSwing = { analysis: Analysis; delivered: Delivered | null; trace: Trace }
+
+export type HoleMeta = { number: number; par: number; name: string; length_m: number }
+
+export type Stats = { fps: number; frameMs: number; ratio: number; physicsMs: number; physicsMax: number; latencyMs: number | null; backend: Backend | null }
+
+export type GameState = {
+  phase: Phase
+  stage: string
+  error: string | null
+  course: CourseSpec
+  holes: HoleMeta[]
+  info: HoleInfo | null
+  hole: HoleState | null
+  pin: P2 | null
+  card: Card | null
+  conditions: Conditions
+  teeTime: number
+  setup: Setup
+  aim: number
+  caddie: CaddieRead | null
+  live: Sample[]
+  liveDevice: Device
+  swinging: boolean
+  lastShot: ShotRecord | null
+  shots: ShotRecord[]
+  practice: boolean
+  practiceSwings: PracticeSwing[]
+  fault: string | null
+  difficulty: Difficulty
+  camStyle: CamStyle
+  firstPerson: boolean
+  lieView: boolean
+  stats: Stats
+}
+
+const FAULT: Record<SwingFault, string> = {
+  TooShort: "That was too short to read as a swing. Pull back further, then push through.",
+  NoBackswing: "No backswing: pull back (down the screen) first, then push through the ball.",
+  NoImpact: "The club never came back to the ball. Push through past where you started.",
+}
+
+const DEG = Math.PI / 180
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
+
+export const SETUP_LIMITS: Record<Exclude<keyof Setup, "club" | "left_handed">, [number, number, number]> = {
+  body_deg: [-30, 30, 1],
+  face_deg: [-30, 30, 1],
+  ball_pos: [-3, 3, 0.5],
+  stance_width: [-2, 2, 1],
+  stance_open_deg: [-20, 20, 2],
+  weight: [-1, 1, 0.25],
+  grip_down_in: [0, 3, 0.5],
+}
+
+export function standardSetup(club: ClubId, left = false): Setup {
+  return { club, body_deg: 0, face_deg: 0, ball_pos: 0, stance_width: 0, stance_open_deg: 0, weight: 0, grip_down_in: 0, left_handed: left }
+}
+
+type Listener = () => void
+
+export class Game {
+  private s: GameState
+  private readonly listeners = new Set<Listener>()
+  private sim: SimClient | null = null
+  private world: World | null = null
+  private input: SwingInput | null = null
+  private raf = 0
+  private last = 0
+  private roundStart = 0
+  private lastTRound = -10
+  private disposed = false
+  private liveDirty = false
+  private liveBuf: Sample[] = []
+  private reduced = false
+  private lite = false
+  private flight: {
+    t: number
+    lastT: number
+    pending: boolean
+    p: THREE.Vector3
+    v: THREE.Vector3
+    landed: boolean
+    done: boolean
+    finishing: boolean
+    putt: boolean
+    trace: Trace
+    prepared: Prepared
+    latencyMs: number
+    caddie: CaddieRead | null
+  } | null = null
+  private physics: number[] = []
+  private latencies: number[] = []
+  private frameTimes: number[] = []
+  private statT = 0
+  private seed: number
+  private resizeObs: ResizeObserver | null = null
+
+  constructor(opts: { seed?: number; difficulty?: Difficulty } = {}) {
+    this.seed = (opts.seed ?? Math.floor(Math.random() * 2 ** 31)) >>> 0
+    const conditions = freePlayConditions(COURSE, this.seed)
+    this.s = {
+      phase: "loading",
+      stage: "Starting",
+      error: null,
+      course: COURSE,
+      holes: [],
+      info: null,
+      hole: null,
+      pin: null,
+      card: null,
+      conditions,
+      teeTime: 16.3,
+      setup: standardSetup("Driver"),
+      aim: 0,
+      caddie: null,
+      live: [],
+      liveDevice: "Mouse",
+      swinging: false,
+      lastShot: null,
+      shots: [],
+      practice: false,
+      practiceSwings: [],
+      fault: null,
+      difficulty: opts.difficulty ?? "amateur",
+      camStyle: "broadcast",
+      firstPerson: false,
+      lieView: false,
+      stats: { fps: 0, frameMs: 0, ratio: 1, physicsMs: 0, physicsMax: 0, latencyMs: null, backend: null },
+    }
+  }
+
+  // --- store ------------------------------------------------------------------------------
+
+  get = () => this.s
+  subscribe = (l: Listener) => {
+    this.listeners.add(l)
+    return () => {
+      this.listeners.delete(l)
+    }
+  }
+  private set(p: Partial<GameState>) {
+    this.s = { ...this.s, ...p }
+    for (const l of this.listeners) l()
+  }
+
+  // --- boot -------------------------------------------------------------------------------
+
+  static gpuSupport(): "webgpu" | "webgl2" | "none" {
+    if (typeof navigator !== "undefined" && "gpu" in navigator && navigator.gpu) return "webgpu"
+    try {
+      const c = document.createElement("canvas")
+      if (c.getContext("webgl2")) return "webgl2"
+    } catch {
+      /* no canvas */
+    }
+    return "none"
+  }
+
+  async start(canvas: HTMLCanvasElement, pad: HTMLElement, opts: { forceWebGL: boolean; lite: boolean; reduced: boolean }) {
+    this.reduced = opts.reduced
+    this.lite = opts.lite
+    const support = Game.gpuSupport()
+    if (support === "none") {
+      this.set({ phase: "no-gpu" })
+      return
+    }
+    try {
+      this.set({ stage: "Starting the physics" })
+      const sim = new SimClient()
+      this.sim = sim
+      await sim.init()
+      const lc = await sim.call<{ holes: HoleMeta[] }>({ cmd: "load_course", course: COURSE })
+      if (this.disposed) return
+      this.set({ holes: lc.holes })
+      this.set({ stage: "Starting the renderer" })
+      const world = new World(canvas, opts.forceWebGL || support === "webgl2")
+      this.world = world
+      const backend = await world.init()
+      this.set({ stats: { ...this.s.stats, backend } })
+      this.fit(canvas)
+      this.resizeObs = new ResizeObserver(() => this.fit(canvas))
+      this.resizeObs.observe(canvas)
+      this.input = new SwingInput(pad, (d) => void this.onSwing(d), (s, dev) => this.onLive(s, dev), (dev) => this.onSwingStart(dev))
+      const holes = COURSE.holes.map((h) => h.number)
+      const r = await sim.call<{ state: HoleState; pin: P2; index: number }>({
+        cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions: this.s.conditions, player: FREE_PLAYER, seed: this.seed,
+      })
+      this.roundStart = performance.now()
+      this.last = performance.now()
+      this.raf = requestAnimationFrame(this.tick)
+      await this.loadHole(r.state, r.pin)
+    } catch (e) {
+      console.error(e)
+      const msg = e instanceof Error ? e.message : String(e)
+      this.set({ phase: "error", error: msg })
+    }
+  }
+
+  private fit(canvas: HTMLCanvasElement) {
+    const w = canvas.clientWidth || window.innerWidth
+    const h = canvas.clientHeight || window.innerHeight
+    this.world?.resize(w, h, window.devicePixelRatio || 1)
+  }
+
+  private async loadHole(state: HoleState, pin: P2) {
+    const sim = this.sim!
+    const world = this.world!
+    this.flight = null
+    this.set({ phase: "loading", stage: "Reading the hole", hole: state, pin, lastShot: null, lieView: false })
+    const info = await sim.call<HoleInfo>({ cmd: "hole_info", course: COURSE.id, hole: state.number })
+    await world.loadHole(sim, COURSE, info, this.lite, (stage) => this.set({ stage }))
+    world.setTime(COURSE, CHAMPIONSHIP_DATE[COURSE.style], this.s.teeTime)
+    world.wind = this.s.conditions.wind
+    const tee = state.ball.p
+    const aim = this.defaultAim(info, state.ball, pin)
+    world.placeTee(tee, aim)
+    world.placePin(pin)
+    world.tracer.clear()
+    this.placeBall(tee)
+    world.overview(info, tee)
+    world.cutNow()
+    this.set({ phase: "overview", info, hole: state, pin, aim, stage: "" })
+  }
+
+  setTeeTime(hours: number) {
+    this.set({ teeTime: hours })
+    this.world?.setTime(COURSE, CHAMPIONSHIP_DATE[COURSE.style], hours)
+  }
+
+  // --- address ----------------------------------------------------------------------------
+
+  private defaultAim(info: HoleInfo, ball: Ball, pin: P2) {
+    const a = info.spec.aim
+    const onTee = ball.lie === "Tee"
+    const t: P2 = onTee && a ? a : pin
+    return Math.atan2(t[1] - ball.p[1], t[0] - ball.p[0])
+  }
+
+  private v3(p: P2, lift = 0): V3 {
+    const y = this.world?.terrain?.heightAt(p[0], p[1]) ?? 0
+    return [p[0], y + lift, p[1]]
+  }
+
+  private placeBall(p: P2) {
+    const w = this.world
+    if (!w) return
+    const [x, y, z] = this.v3(p)
+    w.ball.place(x, y, z, y, w.camera, w.canvas.clientHeight || 1)
+  }
+
+  private pinV() {
+    const pin = this.s.pin
+    if (!pin) return null
+    const [x, y, z] = this.v3(pin)
+    return new THREE.Vector3(x, y, z)
+  }
+
+  /** Walk (or cut) to the ball and set up over it. */
+  async toAddress(walk: boolean) {
+    const sim = this.sim
+    const world = this.world
+    const hs = this.s.hole
+    const info = this.s.info
+    const pin = this.s.pin
+    if (!sim || !world || !hs || !info || !pin) return
+    const putt = hs.ball.surface === "Green"
+    const aim = this.defaultAim(info, hs.ball, pin)
+    let caddie: CaddieRead | null = null
+    try {
+      caddie = await sim.call<CaddieRead>({
+        cmd: "caddie", course: COURSE.id, hole: hs.number, conditions: this.s.conditions, player: FREE_PLAYER,
+        ball: hs.ball.p, lie: hs.ball.lie, target: pin, bag: BAG,
+      })
+    } catch (e) {
+      console.warn("caddie", e)
+    }
+    const prev = this.s.setup.club
+    let club: ClubId
+    if (putt) club = "Putter"
+    else if (this.s.difficulty !== "tour" && caddie) club = caddie.suggest
+    else if (hs.ball.lie === "Tee" && hs.par >= 4) club = "Driver"
+    else club = prev === "Putter" || prev === "Driver" ? "Iron7" : prev
+    const setup = standardSetup(club, FREE_PLAYER.left_handed)
+    this.set({ phase: "address", setup, aim, caddie, fault: null, lieView: false, live: [], swinging: false })
+    this.frame(walk)
+    this.input!.enabled = true
+  }
+
+  /** Point the camera and guides at the current address. */
+  private frame(walk: boolean) {
+    const world = this.world
+    const hs = this.s.hole
+    if (!world || !hs) return
+    const ball = this.v3(hs.ball.p)
+    const putt = this.s.setup.club === "Putter"
+    if (this.s.lieView) world.lie(ball, this.s.aim)
+    else world.address(ball, this.s.aim, this.pinV(), putt, this.s.firstPerson)
+    if (walk && !this.reduced) world.walkTo(2.4)
+    else if (walk) world.cutNow()
+    this.updateGuide()
+  }
+
+  private updateGuide() {
+    const world = this.world
+    const hs = this.s.hole
+    if (!world || !hs) return
+    const club = this.s.setup.club
+    const read = this.s.caddie?.clubs.find((c) => c.club === club)
+    const show = this.s.difficulty === "learn" && club !== "Putter" && !!read && this.s.phase === "address"
+    world.aim.group.visible = show
+    if (show && read && world.terrain) {
+      const [x, y, z] = this.v3(hs.ball.p)
+      const t = world.terrain
+      world.aim.set(new THREE.Vector3(x, y, z), this.s.aim + (this.s.setup.face_deg * DEG) * 0.85, read.today_m ?? read.still_m, (a, b) => t.heightAt(a, b))
+    }
+  }
+
+  setClub(club: ClubId) {
+    if (this.s.phase !== "address") return
+    const wasPutter = this.s.setup.club === "Putter"
+    this.set({ setup: { ...this.s.setup, club } })
+    if (wasPutter !== (club === "Putter")) this.frame(false)
+    else this.updateGuide()
+  }
+
+  cycleClub(dir: 1 | -1) {
+    const i = BAG.indexOf(this.s.setup.club)
+    const n = BAG[clamp(i + dir, 0, BAG.length - 1)]
+    this.setClub(n)
+  }
+
+  nudgeAim(deg: number) {
+    if (this.s.phase !== "address") return
+    this.set({ aim: this.s.aim + deg * DEG })
+    this.frame(false)
+  }
+
+  setSetup(key: keyof typeof SETUP_LIMITS, value: number) {
+    if (this.s.phase !== "address") return
+    const [lo, hi] = SETUP_LIMITS[key]
+    this.set({ setup: { ...this.s.setup, [key]: clamp(Math.round(value * 100) / 100, lo, hi) } })
+    if (key === "face_deg") this.updateGuide()
+  }
+
+  resetSetup() {
+    if (this.s.phase !== "address") return
+    this.set({ setup: standardSetup(this.s.setup.club, this.s.setup.left_handed) })
+    this.updateGuide()
+  }
+
+  setPractice(on: boolean) {
+    this.set({ practice: on, fault: null })
+  }
+
+  setDifficulty(d: Difficulty) {
+    this.set({ difficulty: d })
+    this.updateGuide()
+  }
+
+  setCamStyle(c: CamStyle) {
+    this.set({ camStyle: c })
+  }
+
+  setFirstPerson(on: boolean) {
+    this.set({ firstPerson: on, lieView: false })
+    if (this.s.phase === "address") this.frame(false)
+  }
+
+  setLieView(on: boolean) {
+    if (this.s.phase !== "address") return
+    this.set({ lieView: on })
+    this.frame(false)
+  }
+
+  // --- the swing --------------------------------------------------------------------------
+
+  private onSwingStart(device: Device) {
+    this.liveBuf = []
+    this.set({ swinging: true, liveDevice: device, fault: null })
+  }
+
+  private onLive(s: Sample[], device: Device) {
+    this.liveBuf = s
+    this.liveDirty = true
+    if (device !== this.s.liveDevice) this.set({ liveDevice: device })
+  }
+
+  private async onSwing(d: SwingDone) {
+    const sim = this.sim
+    const hs = this.s.hole
+    if (!sim || !hs || this.s.phase !== "address") return
+    this.set({ live: d.trace.samples, swinging: false })
+    if (this.s.practice) {
+      try {
+        const r = await sim.call<{ analysis: Analysis; delivered?: Delivered }>({
+          cmd: "practice", setup: this.s.setup, trace: d.trace, player: FREE_PLAYER, lie: hs.ball.lie,
+        })
+        const ps: PracticeSwing = { analysis: r.analysis, delivered: r.delivered ?? null, trace: d.trace }
+        this.set({ practiceSwings: [ps, ...this.s.practiceSwings].slice(0, 5), fault: r.analysis.fault ? FAULT[r.analysis.fault] : null })
+      } catch (e) {
+        this.set({ fault: e instanceof Error ? e.message : String(e) })
+      }
+      return
+    }
+    const tRound = Math.round(Math.max(this.lastTRound + 2.5, (performance.now() - this.roundStart) / 1000) * 1000) / 1000
+    const input: ShotInput = { setup: this.s.setup, trace: d.trace, aim: this.s.aim, t_round: tRound, pressure: 0 }
+    this.input!.enabled = false
+    let r: { prepared: Prepared; fault?: SwingFault | null }
+    try {
+      r = await sim.call<{ prepared: Prepared; fault?: SwingFault | null }>({ cmd: "shot_begin", input })
+    } catch (e) {
+      this.set({ fault: e instanceof Error ? e.message : String(e) })
+      this.input!.enabled = true
+      return
+    }
+    if ("fault" in r) {
+      this.set({ fault: r.fault ? FAULT[r.fault] : "That swing didn't reach the ball. Try again." })
+      this.input!.enabled = true
+      return
+    }
+    const latencyMs = performance.now() - d.impactAt
+    this.latencies.push(latencyMs)
+    this.lastTRound = tRound
+    this.world!.roundT = tRound
+    const [x, y, z] = r.prepared.start
+    const putt = this.s.setup.club === "Putter"
+    this.flight = {
+      t: 0, lastT: 0, pending: false, p: new THREE.Vector3(x, y, z), v: new THREE.Vector3(), landed: putt, done: false, finishing: false,
+      putt, trace: d.trace, prepared: r.prepared, latencyMs, caddie: this.s.caddie,
+    }
+    this.world!.tracer.clear()
+    this.world!.aim.group.visible = false
+    if (this.s.lieView) {
+      this.set({ lieView: false })
+      this.frame(false)
+      this.world!.cutNow()
+    }
+    this.set({ phase: "flight", stats: { ...this.s.stats, latencyMs } })
+  }
+
+  private stepFlight(dt: number) {
+    const f = this.flight
+    const sim = this.sim
+    if (!f || !sim || f.done) return
+    if (!f.pending) {
+      f.pending = true
+      const t = f.t
+      sim
+        .call<ShotStep>({ cmd: "shot_step", t })
+        .then((r) => {
+          if (this.flight !== f) return
+          this.physics.push(sim.lastMs)
+          const np = new THREE.Vector3(r.p[0], r.p[1], r.p[2])
+          f.v.subVectors(np, f.p).divideScalar(Math.max(1e-3, r.t - f.lastT))
+          f.lastT = r.t
+          f.p.copy(np)
+          for (const e of r.events) if (e.kind !== "Launch" && e.kind !== "Tree") f.landed = true
+          if (!f.landed) this.world!.tracer.push(np.x, np.y, np.z)
+          if (r.done) {
+            f.done = true
+            void this.finishShot()
+          }
+        })
+        .catch((e) => this.set({ phase: "error", error: e instanceof Error ? e.message : String(e) }))
+        .finally(() => {
+          f.pending = false
+        })
+    }
+    f.t += dt
+  }
+
+  private async finishShot() {
+    const f = this.flight
+    const sim = this.sim
+    if (!f || !sim || f.finishing) return
+    f.finishing = true
+    const finish = await sim.call<ShotFinish>({ cmd: "shot_finish" })
+    const rec: ShotRecord = { prepared: f.prepared, finish, trace: f.trace, latencyMs: f.latencyMs, caddie: f.caddie }
+    const rest = finish.result.rest
+    f.p.set(rest[0], rest[1], rest[2])
+    // The finished flight stays, holding the ball where it stopped until the walk.
+    this.set({ phase: "result", lastShot: rec, shots: [...this.s.shots, rec], hole: finish.hole, card: finish.card })
+  }
+
+  /** The button after a shot: walk to the ball, or finish the hole. */
+  async next() {
+    const s = this.s
+    if (s.phase === "overview") {
+      await this.toAddress(true)
+      return
+    }
+    if (s.phase === "result" && s.lastShot) {
+      const f = s.lastShot.finish
+      if (f.hole.holed || f.hole.picked_up) {
+        this.set({ phase: f.round_over ? "round-over" : "holed" })
+        return
+      }
+      this.flight = null
+      await this.toAddress(true)
+      return
+    }
+    if (s.phase === "holed" && s.lastShot?.finish.next) {
+      const n = s.lastShot.finish.next
+      await this.loadHole(n.state, n.pin)
+    }
+  }
+
+  /** Play the hole again from the tee (free play only). */
+  async replay() {
+    const sim = this.sim
+    if (!sim) return
+    this.seed = (this.seed + 1) >>> 0
+    const conditions = freePlayConditions(COURSE, this.seed)
+    this.set({ conditions, shots: [], card: null, practiceSwings: [] })
+    if (this.world) this.world.wind = conditions.wind
+    const holes = COURSE.holes.map((h) => h.number)
+    await sim.call({ cmd: "round_end" })
+    const r = await sim.call<{ state: HoleState; pin: P2 }>({
+      cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions, player: FREE_PLAYER, seed: this.seed,
+    })
+    this.roundStart = performance.now()
+    this.lastTRound = -10
+    await this.loadHole(r.state, r.pin)
+  }
+
+  async roundTrace() {
+    return this.sim?.call<{ trace: unknown; card: Card; fingerprint: string }>({ cmd: "round_trace" })
+  }
+
+  // --- frame loop -------------------------------------------------------------------------
+
+  private tick = (now: number) => {
+    if (this.disposed) return
+    this.raf = requestAnimationFrame(this.tick)
+    const world = this.world
+    if (!world) return
+    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000))
+    this.last = now
+    this.frameTimes.push(dt * 1000)
+    if (this.flight && !this.flight.done) this.stepFlight(dt)
+    const f = this.flight
+    const ballP = f ? f.p : null
+    if (f && !f.done) {
+      world.track(f.p, f.v, this.pinV(), this.s.camStyle === "follow" && !f.putt)
+    }
+    if (ballP) {
+      const g = world.terrain?.heightAt(ballP.x, ballP.z) ?? ballP.y
+      world.ball.place(ballP.x, ballP.y, ballP.z, g, world.camera, world.canvas.clientHeight || 1)
+    } else if (this.s.hole) {
+      const [x, y, z] = this.v3(this.s.hole.ball.p)
+      world.ball.place(x, y, z, y, world.camera, world.canvas.clientHeight || 1)
+    }
+    world.frame(dt, now / 1000, true)
+    if (this.liveDirty) {
+      this.liveDirty = false
+      this.set({ live: this.liveBuf.slice() })
+    }
+    this.statT += dt
+    if (this.statT > 0.5) {
+      this.statT = 0
+      const ft = this.frameTimes.splice(0)
+      const mean = ft.reduce((a, b) => a + b, 0) / Math.max(1, ft.length)
+      const ph = this.physics.slice(-120)
+      this.set({
+        stats: {
+          ...this.s.stats,
+          fps: Math.round(1000 / Math.max(1, mean)),
+          frameMs: Math.round(mean * 10) / 10,
+          ratio: Math.round(world.resolutionScale * 100) / 100,
+          physicsMs: ph.length ? Math.round((ph.reduce((a, b) => a + b, 0) / ph.length) * 1000) / 1000 : 0,
+          physicsMax: ph.length ? Math.round(Math.max(...ph) * 1000) / 1000 : 0,
+        },
+      })
+    }
+  }
+
+  /** Budget measurements for the probe (window.__magnus). */
+  measurements() {
+    return {
+      physics: this.physics.slice(),
+      latencies: this.latencies.slice(),
+      backend: this.world?.backend ?? null,
+      ratio: this.world?.resolutionScale ?? null,
+    }
+  }
+
+  dispose() {
+    this.disposed = true
+    cancelAnimationFrame(this.raf)
+    this.resizeObs?.disconnect()
+    this.input?.dispose()
+    this.world?.dispose()
+    this.sim?.dispose()
+  }
+}

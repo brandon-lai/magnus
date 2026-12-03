@@ -14,7 +14,7 @@ use crate::lie::Lie;
 use crate::plausible::{check_round, check_trace, RoundCheck};
 use crate::round::{prepare, replay, resolve, shot_seed, start_sim, Card, Conditions, HoleState, Player, Prepared, RoundTrace, ShotInput};
 use crate::shot::ShotSim;
-use crate::swing::{analyze, deliver, Setup, Trace};
+use crate::swing::{analyze, deliver, Device, Setup, Trace};
 use crate::weekly::{setup as weekly_setup, WeeklySetup, EVENT_PLAYER};
 use crate::SIM_VERSION;
 use serde::Deserialize;
@@ -38,6 +38,10 @@ enum Cmd {
     Weekly { courses: Vec<CourseSpec>, days: i64 },
     Verify { courses: Vec<CourseSpec>, days: i64, trace: RoundTrace, #[serde(default)] claimed: Option<Vec<u32>>, #[serde(default)] fingerprint: Option<String> },
     Replay { course: CourseSpec, trace: RoundTrace },
+    /// Tools only (the browser driver that records and verifies the game): the scripted
+    /// golfer's choice for the current ball. Play never calls it, and its stroke still has
+    /// to be made through the real input path to count.
+    BotShot { device: Device, seed: u64 },
 }
 
 struct Run {
@@ -192,6 +196,14 @@ impl Engine {
                 let out = json!({ "t": a.sim.time(), "p": [b.x, b.y, b.z], "done": a.sim.done(), "events": ev });
                 a.sent = a.sim.events.len();
                 out
+            }
+            Cmd::BotShot { device, seed } => {
+                let Some(run) = self.run.as_ref() else { return err("no round") };
+                let Some(st) = run.state.as_ref() else { return err("the round is over") };
+                let hole = run.course.hole(run.trace.holes[run.hi]).unwrap();
+                let mut rng = crate::rng::Rng::new(seed);
+                let input = crate::bot::next_shot(hole, &run.trace.conditions, &run.trace.player, st, run.trace.seed, 0.0, device, &mut rng);
+                json!({ "input": input })
             }
             Cmd::ShotCancel => {
                 self.shot = None;
