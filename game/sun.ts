@@ -73,3 +73,21 @@ export function clock(hours: number): string {
   const m = Math.round((hours - h) * 60)
   return `${String(h + (m === 60 ? 1 : 0)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`
 }
+
+/**
+ * The span of good light on a day: the first and last local hours with the sun at least 4°
+ * up, so a round never starts or plays on into darkness. Searched in 5-minute steps.
+ */
+export function daylight(lat: number, lon: number, utcOffset: number, date: [number, number, number]): [number, number] {
+  let first = 12
+  let last = 12
+  for (let h = 12; h >= 4; h -= 1 / 12) {
+    if (sunPosition(lat, lon, utcOffset, date, h).elevation < 4) break
+    first = h
+  }
+  for (let h = 12; h <= 23; h += 1 / 12) {
+    if (sunPosition(lat, lon, utcOffset, date, h).elevation < 4) break
+    last = h
+  }
+  return [first, last]
+}

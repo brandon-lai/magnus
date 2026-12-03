@@ -687,10 +687,56 @@ export function pressureBase(c: Career, key: string, round: number) {
   const slot = calendar(c).find((s) => s.key === key)
   if (!slot) throw new Error("That event isn't on this season's calendar.")
   const me = meAsEntrant(c, [])
-  const mean = PAR + me.skill + (SETUP[slot.event.tier] ?? 0)
-  const z = gauss(c.seed, ME, c.season, slot.week, strHash(slot.event.id), round)
-  return Math.round((15 / 18) * (mean + me.spread * z))
+  const over = me.skill + (SETUP[slot.event.tier] ?? 0) + me.spread * gauss(c.seed, ME, c.season, slot.week, strHash(slot.event.id), round)
+  return simmedPar(venue(slot)) + Math.round((15 / 18) * over)
 }
+
+/** Par of the holes pressure mode sims for you (1 to 15) at a course. */
+export const simmedPar = (id: CourseId) => PARS[id].slice(0, 15).reduce((a, b) => a + b, 0)
 
 /** The holes you play for one round of an event in a given mode. */
 export const holesFor = (mode: Mode) => (mode === "pressure" ? [16, 17, 18] : Array.from({ length: 18 }, (_, i) => i + 1))
+
+// ---------------------------------------------------------------- where and when
+
+export type CourseId = "gannet-head" | "ling-common" | "caliche-wash"
+
+/** Each course's par, hole by hole. The career screens use it without loading the courses;
+ *  a test holds it to the course files. */
+export const PARS: Record<CourseId, number[]> = {
+  "gannet-head": [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 3, 4, 5, 4, 4, 3, 5, 4],
+  "ling-common": [4, 5, 3, 4, 4, 3, 4, 5, 4, 4, 3, 4, 5, 4, 3, 4, 5, 4],
+  "caliche-wash": [4, 4, 3, 5, 4, 4, 3, 4, 5, 4, 5, 3, 4, 4, 5, 3, 4, 4],
+}
+
+export const COURSE_NAME: Record<CourseId, string> = {
+  "gannet-head": "Gannet Head",
+  "ling-common": "Ling Common",
+  "caliche-wash": "Caliche Wash",
+}
+
+/** Where an event is played (ours): the desert through winter and early spring, the heath in
+ *  late spring and autumn, the links in high summer, and the links championship always on
+ *  the links. Every course is par 72, so the field sim's par holds at all three. */
+export function venue(slot: Pick<Slot, "event" | "week">): CourseId {
+  if (slot.event.id === "links-am") return "gannet-head"
+  const w = slot.week
+  if (w <= 16 || w >= 43) return "caliche-wash"
+  if (w >= 23 && w <= 35) return "gannet-head"
+  return "ling-common"
+}
+
+/** The tees an event plays: the medal tees for local and junior events, the back tees for
+ *  everything from college golf up (about 6,500 against 7,000 yards). */
+export const eventTee = (slot: Pick<Slot, "event">) => (slot.event.tier === "local" || slot.event.tier === "junior" ? "medal" : "back")
+
+/** The seed of an event week: its weather, its draw and its simmed field all come from it. */
+export const eventSeed = (c: Pick<Career, "seed" | "season">, slot: Pick<Slot, "event" | "week">) => h32(c.seed, c.season, slot.week, strHash(slot.event.id))
+
+/** The calendar day of a round (week 1 starts on 1 January; season one is the ruleset's
+ *  year), so the sun stands where it would that day. */
+export function eventDate(c: Pick<Career, "ruleset" | "season">, week: number, round: number): [number, number, number] {
+  const year = (c.ruleset === "2026-classic" ? 2026 : 2028) + c.season - 1
+  const d = new Date(Date.UTC(year, 0, 1 + (week - 1) * 7 + 3 + Math.max(0, round - 1)))
+  return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]
+}

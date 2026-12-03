@@ -3,7 +3,19 @@
 
 import * as THREE from "three/webgpu"
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
-import { Fn, float, fract, instanceIndex, positionLocal, sin, uniform, vec3, vertexColor } from "three/tsl"
+import {
+  Fn,
+  float,
+  fract,
+  instanceIndex,
+  instancedBufferAttribute,
+  positionGeometry,
+  positionLocal,
+  sin,
+  uniform,
+  vec3,
+  vertexColor,
+} from "three/tsl"
 import type { Tree, TreeKind } from "../types"
 
 function hash3(x: number, y: number, z: number): number {
@@ -72,6 +84,13 @@ function trunk(h0: number, h1: number, r0: number, r1: number, col: RGB, lean = 
   for (let i = 0; i < n; i++) colors.set(col, i * 3)
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3))
   g.deleteAttribute("uv")
+  // The icosphere blobs are non-indexed, and mergeGeometries refuses a mix of the two.
+  return g.toNonIndexed()
+}
+
+function merge(kind: TreeKind, parts: THREE.BufferGeometry[]) {
+  const g = mergeGeometries(parts)
+  if (!g) throw new Error(`The ${kind} tree's parts didn't merge into one mesh.`)
   return g
 }
 
@@ -81,60 +100,73 @@ function kindGeometry(kind: TreeKind): THREE.BufferGeometry {
       // Gorse: a dense dark mound with yellow flowers through it.
       const leaf = hex("#3b4a20")
       const flower = { col: hex("#d8b11f"), share: 0.16 }
-      return mergeGeometries([
+      return merge(kind, [
         blob([0, 0.42, 0], [0.95, 0.55, 0.9], 3, 1.3, leaf, flower),
         blob([0.35, 0.36, 0.25], [0.6, 0.42, 0.55], 2, 4.1, leaf, flower),
         blob([-0.4, 0.32, -0.2], [0.55, 0.36, 0.6], 2, 7.7, leaf, flower),
-      ])!
+      ])
     }
     case "Pine": {
-      const bark = hex("#7e5236")
+      // A Scots pine: a long bare trunk, grey-brown low and orange high, under a flat, broken
+      // crown of clumps. The crown is wide and thin; round blobs read as lollipops.
       const nd = hex("#2b3d24")
-      return mergeGeometries([
-        trunk(0, 0.82, 0.07, 0.04, bark),
-        blob([0, 0.86, 0], [0.75, 0.16, 0.7], 2, 2.2, nd),
-        blob([0.28, 0.74, 0.18], [0.5, 0.13, 0.48], 2, 5.2, nd),
-        blob([-0.3, 0.7, -0.12], [0.48, 0.12, 0.52], 2, 8.4, nd),
-        blob([0.05, 0.96, -0.05], [0.4, 0.08, 0.38], 1, 3.9, nd),
-      ])!
+      return merge(kind, [
+        trunk(0, 0.55, 0.075, 0.055, hex("#6a4a35")),
+        trunk(0.55, 0.9, 0.055, 0.035, hex("#a0603a")),
+        blob([0, 0.88, 0], [0.72, 0.085, 0.66], 2, 2.2, nd),
+        blob([0.4, 0.8, 0.22], [0.44, 0.07, 0.4], 2, 5.2, nd),
+        blob([-0.38, 0.76, -0.16], [0.4, 0.07, 0.46], 2, 8.4, nd),
+        blob([0.12, 0.72, -0.44], [0.34, 0.06, 0.3], 1, 4.6, nd),
+        blob([-0.1, 0.95, 0.1], [0.38, 0.05, 0.34], 1, 3.9, nd),
+      ])
     }
     case "Birch": {
-      return mergeGeometries([
+      return merge(kind, [
         trunk(0, 0.7, 0.06, 0.03, hex("#d9d4c6")),
         blob([0, 0.66, 0], [0.62, 0.34, 0.6], 2, 1.7, hex("#61803a")),
         blob([0.15, 0.86, 0.1], [0.4, 0.18, 0.38], 2, 6.1, hex("#6d8d40")),
-      ])!
+      ])
     }
     case "Oak": {
       const lf = hex("#3a5427")
-      return mergeGeometries([
+      return merge(kind, [
         trunk(0, 0.5, 0.1, 0.07, hex("#4b3c2c")),
         blob([0, 0.66, 0], [0.85, 0.34, 0.85], 3, 3.3, lf),
         blob([0.4, 0.58, 0.3], [0.55, 0.28, 0.55], 2, 9.3, lf),
         blob([-0.42, 0.6, -0.2], [0.55, 0.3, 0.6], 2, 5.5, lf),
         blob([0.05, 0.86, -0.1], [0.5, 0.18, 0.5], 2, 1.1, lf),
-      ])!
+      ])
     }
     case "Cactus": {
-      // A saguaro: a ribbed column and two arms.
+      // A saguaro: a ribbed column and two arms. The sim gives every cactus r = 0.6 m and a
+      // 0.22 m trunk, so local x and z units are 0.6 m; the column's 0.37 is the sim's trunk.
       const sk = hex("#56703f")
       const arm = (side: number, y0: number, up: number) => {
-        const a = trunk(0, 0.18, 0.07, 0.07, sk)
-        a.rotateZ((side * Math.PI) / 2)
-        a.translate(side * 0.09, y0, 0)
-        const b = trunk(y0, y0 + up, 0.065, 0.06, sk)
-        b.translate(side * 0.18, 0, 0)
-        return [a, b]
+        // The elbow: a short horizontal limb, about as thick as the upright at a 6 m height,
+        // out to the upright about 0.7 m from the column's axis.
+        const a = trunk(0, 1, 1, 1, sk)
+        a.rotateZ((-side * Math.PI) / 2)
+        a.scale(0.9, 0.03, 0.26)
+        a.translate(side * 0.3, y0, 0)
+        const b = trunk(y0 - 0.02, y0 + up, 0.27, 0.24, sk)
+        b.translate(side * 1.15, 0, 0)
+        const cap = blob([side * 1.15, y0 + up, 0], [0.24, 0.03, 0.24], 1, 4.4 + side, sk)
+        return [a, b, cap]
       }
-      return mergeGeometries([trunk(0, 1, 0.1, 0.09, sk), ...arm(1, 0.45, 0.3), ...arm(-1, 0.58, 0.22)])!
+      return merge(kind, [
+        trunk(0, 1, 0.37, 0.33, sk),
+        blob([0, 1, 0], [0.33, 0.035, 0.33], 1, 2.9, sk),
+        ...arm(1, 0.45, 0.3),
+        ...arm(-1, 0.58, 0.22),
+      ])
     }
     case "Desert": {
       // A palo verde: green bark, a low airy crown.
-      return mergeGeometries([
+      return merge(kind, [
         trunk(0, 0.45, 0.07, 0.05, hex("#7d8a4a"), 0.15),
         blob([0.05, 0.62, 0], [0.9, 0.24, 0.85], 2, 2.7, hex("#8a9752")),
         blob([-0.25, 0.72, 0.2], [0.55, 0.16, 0.5], 1, 6.6, hex("#97a35e")),
-      ])!
+      ])
     }
   }
 }
@@ -151,18 +183,26 @@ export class Trees {
     for (const t of trees) kinds.set(t.kind, [...(kinds.get(t.kind) ?? []), t])
     const m4 = new THREE.Matrix4()
     const q = new THREE.Quaternion()
+    const up = new THREE.Vector3(0, 1, 0)
     for (const [kind, list] of kinds) {
       const geo = kindGeometry(kind)
       const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.92 })
       const wind = this.wind
       const time = this.time
+      // An InstancedInterleavedBuffer, not a bare array: WebGPU steps an interleaved buffer per
+      // instance only when it is one, and otherwise reads the heights per vertex.
+      const heights = new THREE.InstancedInterleavedBuffer(new Float32Array(list.map((t) => t.h)), 1, 1)
+      const treeH = instancedBufferAttribute<"float">(heights, "float")
+      // Top deflection per metre of height per m/s of wind: gorse shivers, pines lean a little,
+      // a saguaro barely moves. A 20 m pine in 10 m/s tops out near 0.6 m.
+      const k = kind === "Bush" ? 0.008 : kind === "Cactus" ? 0.0006 : 0.003
       const sway = Fn(() => {
         const h = fract(sin(float(instanceIndex).mul(12.9898)).mul(43758.5453))
-        const y = positionLocal.y
-        const speed = wind.length()
-        const k = kind === "Bush" ? 0.0012 : kind === "Cactus" ? 0.0002 : 0.0024
+        // three applies the instance matrix before positionNode, so positionLocal is already in
+        // metres in the course frame. The raw attribute gives the share of the way up the tree.
+        const y = positionGeometry.y
         const flutter = sin(time.mul(float(1.1).add(h.mul(0.6))).add(h.mul(6.283))).mul(0.35).add(1)
-        const amp = speed.mul(k).mul(y).mul(y).mul(flutter)
+        const amp = treeH.mul(k).mul(y).mul(y).mul(flutter)
         return positionLocal.add(vec3(wind.x, 0, wind.y).mul(amp))
       })
       mat.positionNode = sway()
@@ -173,7 +213,8 @@ export class Trees {
       mat.colorNode = tint()
       const mesh = new THREE.InstancedMesh(geo, mat, list.length)
       list.forEach((t, i) => {
-        // No yaw: the sway is applied in the instance's own frame and must stay downwind.
+        // The sway is added after the instance matrix, so a yawed tree still bends downwind.
+        q.setFromAxisAngle(up, hash3(t.x, t.z, i) * Math.PI * 2)
         m4.compose(new THREE.Vector3(t.x, t.y - 0.05, t.z), q, new THREE.Vector3(t.r, t.h, t.r))
         mesh.setMatrixAt(i, m4)
       })

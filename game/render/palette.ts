@@ -45,13 +45,13 @@ const HEATHLAND: Palette = {
   Fairway: { a: "#55913a", b: "#6c9a45", mix: 0.2, stripe: 1, width: 4.5, roughness: 0.85, grass: 0.012 },
   FirstCut: { a: "#4c8233", b: "#62893d", mix: 0.25, stripe: 0.25, width: 2, roughness: 0.9, grass: 0.035 },
   Rough: { a: "#4a7430", b: "#6e7a3e", mix: 0.35, stripe: 0, width: 1, roughness: 0.95, grass: 0.08 },
-  DeepRough: { a: "#5e4a52", b: "#6f6a3d", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0.3 },
+  DeepRough: { a: "#5a4a4e", b: "#635d3e", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0.3 },
   Fringe: { a: "#4f8c36", b: "#5c9440", mix: 0.1, stripe: 0.5, width: 1.1, roughness: 0.8, grass: 0.008 },
   Green: { a: "#4e8f37", b: "#5a9640", mix: 0.08, stripe: 0.55, width: 1.1, roughness: 0.75, grass: 0.004 },
   Bunker: { a: "#e3dccb", b: "#d4ccb8", mix: 0.3, stripe: 0, width: 1, roughness: 1, grass: 0 },
   Water: { a: "#4a4a3a", b: "#3d3d30", mix: 0.3, stripe: 0, width: 1, roughness: 1, grass: 0 },
-  PineStraw: { a: "#7b5a36", b: "#5c4228", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0 },
-  OutOfBounds: { a: "#5e4a52", b: "#6f6a3d", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0.3 },
+  PineStraw: { a: "#6e5236", b: "#4f3b26", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0 },
+  OutOfBounds: { a: "#5a4a4e", b: "#635d3e", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0.3 },
 }
 
 const DESERT: Palette = {

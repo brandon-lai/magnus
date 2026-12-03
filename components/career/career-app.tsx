@@ -373,6 +373,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
             {E.title(need.slot.event, c, need.slot.week)}: round {need.round} of {need.rounds}
           </h2>
           <p className="text-sm text-muted-foreground">
+            At {E.COURSE_NAME[E.venue(need.slot)]}, from the {E.eventTee(need.slot)} tees.{" "}
             {need.mode === "pressure" ? "Holes 16, 17 and 18 are yours. The rest of the round comes from your form." : "Every hole is yours. Your score is your round."}
           </p>
           <div className="flex flex-wrap gap-2">
@@ -534,7 +535,8 @@ function Schedule({ c, onChange, onError }: { c: E.Career; onChange: (c: E.Caree
                 <TableCell className="align-top whitespace-normal">
                   <p className="font-medium">{name}</p>
                   <p className="text-xs text-muted-foreground">
-                    {s.event.rounds} rounds{s.event.match_play_after ? ", then match play" : ""} · field of {s.event.field} · {s.event.travel}
+                    {E.COURSE_NAME[E.venue(s)]} · {s.event.rounds} rounds{s.event.match_play_after ? ", then match play" : ""} · field of {s.event.field} ·{" "}
+                    {s.event.travel}
                     {s.event.team ? " · team" : ""}
                   </p>
                   {!mode && !chk.ok && <p className="text-xs text-muted-foreground">{chk.reasons.join(" ")}</p>}

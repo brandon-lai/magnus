@@ -14,6 +14,7 @@ import {
   dot,
   float,
   fwidth,
+  length,
   max,
   mix,
   normalize,
@@ -345,13 +346,19 @@ export class Terrain {
       const P = texture(mapP, luv)
       const n1 = texture(noise, wp.mul(1 / 8))
       const n2 = texture(noise, wp.mul(1 / 96))
+      // A third fetch, rotated and on an incommensurate scale, so the 96 m tile never repeats
+      // visibly across a hole.
+      const rp = vec2(wp.x.mul(0.8).sub(wp.y.mul(0.6)), wp.x.mul(0.6).add(wp.y.mul(0.8)))
+      const n3 = texture(noise, rp.mul(1 / 701))
       // Patches of the second colour (straw in fescue, bare turf), a share set by `mix`.
-      const patch = n2.g.mul(0.55).add(n1.g.mul(0.45))
+      const patch = n2.g.mul(0.45).add(n1.g.mul(0.35)).add(n3.g.mul(0.2))
       const thr = float(0.5).add(float(0.5).sub(A.a).mul(0.55))
-      const tB = smoothstep(thr.sub(0.06), thr.add(0.06), patch)
+      // Far off, patches smaller than a pixel average out to their share of the ground.
+      const far = smoothstep(150, 700, length(positionWorld.sub(cameraPosition)))
+      const tB = mix(smoothstep(thr.sub(0.06), thr.add(0.06), patch), A.a, far)
       const grassy = smoothstep(0.0, 0.04, P.b)
       const grain = float(1).add(n1.r.sub(0.5).mul(mix(float(0.12), float(0.3), grassy)))
-      const macro = float(1).add(n2.b.sub(0.5).mul(0.14))
+      const macro = float(1).add(n2.b.sub(0.5).mul(0.08)).add(n3.b.sub(0.5).mul(0.12))
       const base = mix(A.rgb, B.rgb, tB).mul(grain).mul(macro)
       // Mowing stripes: alternate passes lay the blades toward and away from the tee, and
       // turf laid away from you shows its lit sides. Strength grows at grazing angles.

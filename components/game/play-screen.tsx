@@ -2,9 +2,11 @@
 
 import * as React from "react"
 import { Game } from "@/game/play"
-import { Hud, NoGpu } from "./hud"
+import { eventConditions, eventTeeTime } from "@/game/conditions"
+import { Hud, NoGpu, type Carry } from "./hud"
 import * as E from "@/lib/career/engine"
 import { loadSave, writeSave } from "@/lib/career/store"
+import { courseById } from "@/lib/courses"
 
 declare global {
   interface Window {
@@ -27,6 +29,7 @@ function readEnv() {
     stats: q.has("stats"),
     seed: q.has("seed") ? Number(q.get("seed")) : undefined,
     hole: q.has("hole") ? Number(q.get("hole")) : undefined,
+    course: q.get("course"),
     career: q.get("career"),
     event: q.get("event"),
     round: Number(q.get("round") ?? 1),
@@ -44,6 +47,7 @@ export default function PlayScreen() {
   // One Game per mount; Strict Mode's remount gets a fresh one, because a disposed Game can't restart.
   const [game, setGame] = React.useState<Game | null>(null)
   const [back, setBack] = React.useState<{ href: string; label: string; note: string } | undefined>(undefined)
+  const [carry, setCarry] = React.useState<Carry | undefined>(undefined)
   const [careerErr, setCareerErr] = React.useState<string | null>(null)
 
   React.useEffect(() => {
@@ -52,7 +56,7 @@ export default function PlayScreen() {
     let dead = false
     let id = 0
     const boot = async () => {
-      let opts: ConstructorParameters<typeof Game>[0] = { seed: env.seed, hole: env.hole }
+      let opts: ConstructorParameters<typeof Game>[0] = { seed: env.seed, hole: env.hole, course: courseById(env.course) }
       if (env.career && env.event) {
         // A career round: your golfer's body and kit, the holes your play mode gives you, and
         // the score written back into the save when the round ends.
@@ -65,15 +69,34 @@ export default function PlayScreen() {
         const c = save.career
         const key = env.event
         const round = Math.max(1, env.round)
+        const slot = E.calendar(c).find((s) => s.key === key)
+        const course = slot && courseById(E.venue(slot))
+        if (!slot || !course) {
+          setCareerErr("This event isn't on your career's calendar any more. Go back to your career and pick it from there.")
+          return
+        }
         const href = `/career?id=${encodeURIComponent(c.id)}`
-        setBack({ href, label: "Back to your career", note: `Round ${round} of the ${E.title(E.calendar(c).find((s) => s.key === key)!.event, c, Number(key.split("@")[1]))}.` })
+        setBack({ href, label: "Back to your career", note: `Round ${round} of the ${E.title(slot.event, c, slot.week)}, at ${course.name}.` })
+        // The event's week sets the weather, the pin sheet and your tee time; in pressure mode you
+        // reach the 16th tee about three and three-quarter hours after you teed off.
+        const seed = E.eventSeed(c, slot)
+        const pressure = entry.mode === "pressure"
+        const base = pressure ? E.pressureBase(c, key, round) : 0
+        const teeTime = eventTeeTime(seed, round) + (pressure ? 3.75 : 0)
+        if (pressure) setCarry({ strokes: base, par: E.simmedPar(E.venue(slot)), holes: 15 })
         opts = {
-          seed: E.pressureBase(c, key, round) * 7919 + round,
+          kind: "career",
+          course,
+          tee: E.eventTee(slot),
+          seed: (seed ^ Math.imul(round, 0x9e3779b1)) >>> 0,
+          conditions: eventConditions(course, seed, round, teeTime),
+          teeTime,
+          date: E.eventDate(c, slot.week, round),
           player: E.player(c),
           holes: E.holesFor(entry.mode),
           onRoundOver: (card) => {
             const strokes = card.scores.reduce((a, b) => a + b, 0)
-            const score = entry.mode === "pressure" ? E.pressureBase(c, key, round) + strokes : strokes
+            const score = base + strokes
             const played = { ...save.played, [key]: [...(save.played[key] ?? [])] }
             played[key][round - 1] = score
             void writeSave(c, played)
@@ -147,7 +170,7 @@ export default function PlayScreen() {
       <canvas ref={canvas} className="absolute inset-0 block size-full" aria-hidden />
       {/* The swing pad: the whole picture on wider screens, the lower half on phones. */}
       <div ref={pad} data-swing-pad className="absolute inset-x-0 top-0 bottom-0 touch-none max-sm:top-1/2" aria-hidden />
-      {game && <Hud game={game} showStats={env.stats} back={back} />}
+      {game && <Hud game={game} showStats={env.stats} back={back} carry={carry} />}
       {careerErr && (
         <div className="absolute inset-0 grid place-items-center bg-background p-4">
           <div role="alert" className="plate grid max-w-md gap-3 p-4 text-sm">

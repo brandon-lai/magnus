@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { Sim } from "@/lib/sim/wasm"
-import { advance, calendar, entryCheck, enter, ME, newCareer, rankingPoints, RULESETS, turnPro, type Career, type Golfer } from "@/lib/career/engine"
+import {
+  advance, calendar, COURSE_NAME, entryCheck, enter, ME, newCareer, PARS, rankingPoints, RULESETS, simmedPar, turnPro, venue,
+  type Career, type CourseId, type Golfer,
+} from "@/lib/career/engine"
 import { BLOCKED_NAMES } from "./fixtures/blocked-sample"
 
 let sim: Sim
@@ -105,5 +108,17 @@ describe("career", () => {
 
   it("you are never in the generated field", () => {
     expect(field.some((g) => g.id === ME)).toBe(false)
+  })
+
+  it("every event is played on a real course, whose pars the engine knows", () => {
+    for (const [id, pars] of Object.entries(PARS)) {
+      const spec = JSON.parse(readFileSync(join(__dirname, `../data/courses/${id}.json`), "utf8"))
+      expect(spec.holes.map((h: { par: number }) => h.par)).toEqual(pars)
+      expect(spec.name).toBe(COURSE_NAME[id as CourseId])
+    }
+    const slots = calendar(newCareer({ name: "Test Player", country: "United States", seed: 5 }))
+    expect(new Set(slots.map((s) => venue(s)))).toEqual(new Set(Object.keys(PARS)))
+    // Pressure mode sims holes 1 to 15 against that course's par for them, not a flat 60.
+    expect(Object.keys(PARS).map((id) => simmedPar(id as CourseId))).toEqual([60, 59, 61])
   })
 })

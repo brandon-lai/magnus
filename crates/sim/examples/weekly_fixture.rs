@@ -15,7 +15,7 @@ use serde_json::json;
 
 fn main() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let specs: Vec<CourseSpec> = ["gannet-head"]
+    let specs: Vec<CourseSpec> = ["gannet-head", "ling-common", "caliche-wash"]
         .iter()
         .map(|id| serde_json::from_str(&std::fs::read_to_string(format!("{root}/data/courses/{id}.json")).unwrap()).unwrap())
         .collect();

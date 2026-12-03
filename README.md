@@ -175,13 +175,39 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
   - At 0.15, a smooth 3:1 tempo varies by about as much as a club golfer's tempo does from swing to swing.
   - It never reaches zero, because pressure never does.
 
-### Conditions in free play
+### Courses: three originals, in three styles
 
-Each course plays on its own championship date, with the sun placed for its location. The player picks the tee time, and in free play that moves only the sun. In an event, early groups get calmer air and late groups get the wind.
+| Course | Style | Where (invented) | Par, back tees | What it asks |
+| --- | --- | --- | --- | --- |
+| Gannet Head | Links | An east-coast firth, 56.4° N, 6 m up | 72, 6,835 yd | Wind, firm running ground, pot bunkers, fescue and gorse |
+| Ling Common | Heathland | Sandy commons, 51.3° N, 60 m up | 72, 7,030 yd | Pine and birch corridors, heather carries, softer turf, calm air |
+| Caliche Wash | Desert | A high basin, 33.7° N, 760 m up | 72, 7,079 yd | Target golf: turf islands in hardpan and scrub, saguaros, water carries, thin air |
+
+- **Why these three of the PRD's five styles:** they differ most in what the ball does. Wind and run on the links, trees and soft greens on the heath, and on the desert hardpan that bounds away and thin air that carries about 4% further (the sim's own figure for a tour driver and 7-iron at 760 m). Parkland is the look every golf game ships, and sandbelt plays too much like heathland to earn a slot.
+- **The licensed slot:** Ling Common holds it (`licensed_slot` in its course file). See open question 4.
+- **Built from authored hole specs.** Every hole's routing, fairways, bunkers, trees, water and green is placed by hand in `scripts/courses.mjs`. The sim (`course.rs`) turns that data into terrain, so the physics and the picture come from the same functions.
+- **Greens are authored on purpose.** The PRD says no green ships without a real scan or an architect's contour file, so each original green's contours (crowns, tiers, hollows) are written as data. For the two inland courses, the generator warns when:
+  - a pin sits on more than a 3.5% slope, or less than 2.5 m inside the edge;
+  - a bunker sits within 2.5 m of a green or 10 m of a tee;
+  - water sits within 7 m of a green.
+
+  Both generate with no warnings. Gannet Head was placed by eye before the lints existed, and its pot bunkers sit hard against the greens on purpose, as links pots do.
+- **Every hole is played.** A bot plays every hole of every course from both tees in `npm run test:courses`, and fails any hole it can't finish within par + 3.
+- **Trees meet the ball where they're drawn.** The sim's trunk radius and crown height for each kind match the drawn tree. A Scots pine's crown sits in its top third over a bare trunk, and a saguaro is a 22 cm column with no canopy.
+
+### Conditions
+
+- **Free play:** each course plays on its own championship date (the links in mid-July, the heath in mid-June, the desert in late February), with the sun placed for the course's latitude, longitude and date. The player picks the tee time, and in free play that moves only the sun.
+- **Career events:**
+  - **Venue by week:** the links-only events play Gannet Head. Otherwise winter weeks play Caliche Wash, high summer plays Gannet Head, and spring and autumn play Ling Common.
+  - **Tees:** local and junior events play the medal tees, and everything else plays the back tees.
+  - **Four pin sheets:** each round plays that day's pins, Thursday's to Sunday's, and the greens get 0.3 ft quicker and a little firmer each day.
+  - **Tee times matter:** the draw puts you early on Thursday and late on Friday, or the other way round, and weekend times run from mid-morning. The wind follows a daily curve, with a morning lull and a peak near 15:00, so early groups get calm air and late groups get the wind.
+  - **Pressure holes** start about 3¾ hours after your tee time, when you'd really reach the 16th.
 
 ### Weekly events
 
-Nine holes from the medal tee, from a seed for the ISO week: the same course, pins and weather for everyone. Nine holes is a sitting, about 20 minutes, so a player can finish one between other things.
+Nine holes from the medal tee, from a seed for the ISO week: the same course, pins and weather for everyone. The course rotates through the three by week. Nine holes is a sitting, about 20 minutes, so a player can finish one between other things.
 
 ### Rulesets (open question): 2028 by default, 2026 as "classic"
 
@@ -211,7 +237,7 @@ The engine is `lib/career/engine.ts`. It applies the ruleset data and never hold
   - Fatigue widens tempo variance in the swing itself (`FATIGUE_TEMPO` in `swing.rs`) and spreads your simmed scores. Too many weeks in a row hurts tempo consistency, as the PRD asks.
 - **Play modes for each event:**
   - **Every hole:** you play the stroke rounds, and match play is simmed from your form.
-  - **Pressure holes:** you play 16, 17 and 18 of each round, and holes 1 to 15 come from your form, seeded.
+  - **Pressure holes:** you play 16, 17 and 18 of each round, and holes 1 to 15 come from your form, seeded, scored against those holes' own par.
   - **Sim:** the whole event is simmed.
 - **Match play:** each match compares the two golfers' simulated rounds. It's simple, and it keeps the bracket inside the same seeded sim.
 - **Team events** are scored as individual leaderboards in v1. Selection follows the ruleset: the top of your nation's ranking, or the varsity ranking.
@@ -301,13 +327,13 @@ Generated players never reproduce a real professional's name. The field generato
   - **Physics step** in the worker: mean 0.7 ms, max 1.4 ms per frame's step call (target: under 1 ms per frame).
   - **Input to launch**, from the impact sample to the first rendered frame of the flight: 39–52 ms with headless Chrome capped at 30 fps (target: under 50 ms).
 
-- **Courses:** Gannet Head (links) has all 18 holes, and a bot plays every hole of every course in `npm run test:courses`.
+- **Courses:** Gannet Head (links), Ling Common (heathland) and Caliche Wash (desert) each have 18 holes. A bot plays every hole of every course from both tees in `npm run test:courses`.
 - **Weekly events:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`). `/api/leaderboard` refuses with a 503 until a database exists.
 - **Career:** `/career` covers a new career (2028 or classic rules), a schedule whose closed events give their reasons, week-by-week play, results with leaderboards, the world amateur ranking and rivals, a team, money and fatigue, the college offer and the endings. Saves are in IndexedDB. Event rounds play on the course in `/play?career=…`.
   - The tests sim a full season in under a second.
   - The screens are render-checked at 1440 and 390.
 
-**In progress:** an end-to-end check of a career round on the course, the other two courses, the privacy page with trace deletion, accounts and cloud saves against local Postgres, and the full verification. Cuts are listed below as they're made.
+**In progress:** an end-to-end check of a career round on the course, the privacy page with trace deletion, accounts and cloud saves against local Postgres, and the full verification. Cuts are listed below as they're made.
 
 ## Cuts so far
 

@@ -52,11 +52,14 @@ function toPin(s: GameState) {
 
 // --- the score bug (top-left) ---------------------------------------------------------------
 
-function ScoreBug({ s, meta }: { s: GameState; meta: HoleMeta | null }) {
+/** The holes pressure mode simmed for you before you take over on the 16th tee. */
+export type Carry = { strokes: number; par: number; holes: number }
+
+function ScoreBug({ s, meta, carry }: { s: GameState; meta: HoleMeta | null; carry?: Carry }) {
   const hs = s.hole
   if (!hs) return null
-  const n = toPar(s.card)
-  const played = s.card?.scores.length ?? 0
+  const n = toPar(s.card) + (carry ? carry.strokes - carry.par : 0)
+  const played = (s.card?.scores.length ?? 0) + (carry?.holes ?? 0)
   return (
     <section aria-label="Score" className="plate pointer-events-auto flex items-stretch overflow-hidden">
       <div className="grid min-w-14 place-items-center bg-hud-raised px-3 py-2">
@@ -412,22 +415,29 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
             First person at address
           </DropdownMenuCheckboxItem>
         </DropdownMenuGroup>
+        {/* Career and weekly rounds keep the event's tee time, and a hole can't be played twice. */}
+        {game.kind === "free" && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Tee time (sets the sun)</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={String(tee[0])} onValueChange={(v) => game.setTeeTime(Number(v))}>
+                {TEE_TIMES.map(([h, l]) => (
+                  <DropdownMenuRadioItem key={l} value={String(h)}>
+                    <span className="nums">{l}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+          </>
+        )}
         <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Tee time (sets the sun)</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={String(tee[0])} onValueChange={(v) => game.setTeeTime(Number(v))}>
-            {TEE_TIMES.map(([h, l]) => (
-              <DropdownMenuRadioItem key={l} value={String(h)}>
-                <span className="nums">{l}</span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void game.replay()}>
-          <RotateCcwIcon aria-hidden />
-          Play the hole again
-        </DropdownMenuItem>
+        {game.kind === "free" && (
+          <DropdownMenuItem onClick={() => void game.replay()}>
+            <RotateCcwIcon aria-hidden />
+            Play the hole again
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem render={<Link href="/" />}>
           <ChevronLeftIcon aria-hidden />
           Back to the title
@@ -458,17 +468,27 @@ function ScoreMark({ score, par }: { score: number; par: number }) {
   )
 }
 
-function Card({ s }: { s: GameState }) {
+function Card({ s, carry }: { s: GameState; carry?: Carry }) {
   const c = s.card
   if (!c || c.scores.length === 0) return null
-  const total = c.scores.reduce((a, b) => a + b, 0)
-  const par = c.pars.slice(0, c.scores.length).reduce((a, b) => a + b, 0)
+  const total = c.scores.reduce((a, b) => a + b, 0) + (carry?.strokes ?? 0)
+  const par = c.pars.slice(0, c.scores.length).reduce((a, b) => a + b, 0) + (carry?.par ?? 0)
   return (
     <table className="w-full text-sm">
       <caption className="sr-only">Scorecard</caption>
+      {carry && (
+        <tfoot>
+          <tr>
+            <td colSpan={c.scores.length + 3} className="pt-1 text-xs text-muted-foreground">
+              Holes 1 to {carry.holes} were simmed from your form.
+            </td>
+          </tr>
+        </tfoot>
+      )}
       <thead>
         <tr className="border-b text-xs text-muted-foreground">
           <th scope="row" className="py-1 text-left font-normal">Hole</th>
+          {carry && <th scope="col" className="nums py-1 font-normal">1–{carry.holes}</th>}
           {c.scores.map((_, i) => (
             <th key={i} scope="col" className="nums py-1 font-normal">{c.holes[i]}</th>
           ))}
@@ -478,6 +498,7 @@ function Card({ s }: { s: GameState }) {
       <tbody>
         <tr className="border-b text-muted-foreground">
           <th scope="row" className="py-1 text-left font-normal">Par</th>
+          {carry && <td className="nums py-1 text-center">{carry.par}</td>}
           {c.scores.map((_, i) => (
             <td key={i} className="nums py-1 text-center">{c.pars[i]}</td>
           ))}
@@ -485,6 +506,7 @@ function Card({ s }: { s: GameState }) {
         </tr>
         <tr>
           <th scope="row" className="py-2 text-left font-normal text-muted-foreground">Score</th>
+          {carry && <td className="nums py-2 text-center">{carry.strokes}</td>}
           {c.scores.map((sc, i) => (
             <td key={i} className="py-2 text-center">
               <ScoreMark score={sc} par={c.pars[i]} />
@@ -512,7 +534,7 @@ function continueLabel(s: GameState) {
   return "Walk to the ball"
 }
 
-export function Hud({ game, showStats, back }: { game: Game; showStats: boolean; back?: { href: string; label: string; note: string } }) {
+export function Hud({ game, showStats, back, carry }: { game: Game; showStats: boolean; back?: { href: string; label: string; note: string }; carry?: Carry }) {
   const s = useGame(game)
   const [help, setHelp] = React.useState(false)
   const [setupOpen, setSetupOpen] = React.useState(false)
@@ -563,7 +585,7 @@ export function Hud({ game, showStats, back }: { game: Game; showStats: boolean;
 
       {/* top-left: the score bug */}
       <div className="absolute top-2 left-2 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2 sm:top-4 sm:left-4">
-        {hs && s.phase !== "loading" && <ScoreBug s={s} meta={meta} />}
+        {hs && s.phase !== "loading" && <ScoreBug s={s} meta={meta} carry={carry} />}
         {/* phones: the shot plate and setup live in a bottom sheet */}
         {address && (
           <Sheet>
@@ -704,7 +726,7 @@ export function Hud({ game, showStats, back }: { game: Game; showStats: boolean;
               {hs.strokes} {hs.strokes === 1 ? "stroke" : "strokes"} · {hs.putts} {hs.putts === 1 ? "putt" : "putts"}
               {hs.penalties ? ` · ${hs.penalties} penalty` : ""}
             </p>
-            <Card s={s} />
+            <Card s={s} carry={carry} />
             <Button autoFocus onClick={() => void game.next()}>
               Next hole
               <ChevronRightIcon aria-hidden data-icon="inline-end" />
@@ -720,7 +742,7 @@ export function Hud({ game, showStats, back }: { game: Game; showStats: boolean;
             <h2 id="over-title" className={cn("wide text-3xl font-bold", hs.strokes < hs.par && "text-score-under")}>
               {s.card && s.card.scores.length === 1 ? scoreName(hs.strokes, hs.par) : "Round complete"}
             </h2>
-            <Card s={s} />
+            <Card s={s} carry={carry} />
             {back ? (
               <div className="grid gap-3">
                 <p role="status" className="text-sm text-muted-foreground">

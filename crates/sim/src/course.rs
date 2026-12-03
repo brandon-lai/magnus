@@ -342,7 +342,8 @@ pub struct Tree {
 impl Tree {
     pub fn trunk_r(&self) -> f64 {
         match self.kind {
-            TreeKind::Pine => 0.22 + 0.012 * self.h,
+            // Scots pine: about 55 cm across at chest height on a 20 m tree.
+            TreeKind::Pine => 0.12 + 0.008 * self.h,
             TreeKind::Oak => 0.3 + 0.02 * self.h,
             TreeKind::Birch => 0.12 + 0.008 * self.h,
             TreeKind::Bush => 0.0,
@@ -353,7 +354,9 @@ impl Tree {
     /// Canopy as an ellipsoid: centre height above ground and vertical half-height.
     pub fn canopy(&self) -> (f64, f64) {
         match self.kind {
-            TreeKind::Pine => (self.h * 0.68, self.h * 0.32),
+            // A mature Scots pine carries its crown in the top third, over a bare trunk; the
+            // drawn crown (game/render/trees.ts) spans 0.65 to 1.0 of the height.
+            TreeKind::Pine => (self.h * 0.81, self.h * 0.18),
             TreeKind::Oak => (self.h * 0.6, self.h * 0.38),
             TreeKind::Birch => (self.h * 0.62, self.h * 0.36),
             TreeKind::Bush => (self.h * 0.5, self.h * 0.5),

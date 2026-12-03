@@ -3,18 +3,36 @@
 // every number; this file only sequences it, draws it and keeps the budget measurements.
 
 import * as THREE from "three/webgpu"
-import courseJson from "@/data/courses/gannet-head.json"
+import { COURSES } from "@/lib/courses"
 import { SimClient } from "./sim/client"
 import { World, type Backend } from "./render/world"
 import { SwingInput, type SwingDone } from "./input/swing"
-import { CHAMPIONSHIP_DATE, FREE_PLAYER, freePlayConditions } from "./conditions"
+import { CHAMPIONSHIP_DATE, FREE_PLAYER, FREE_TEE_TIME, freePlayConditions } from "./conditions"
+import { daylight } from "./sun"
 import type {
   Analysis, Ball, CaddieRead, Card, ClubId, Conditions, CourseSpec, Delivered, Device, HoleInfo, HoleState, P2, Prepared,
   Player, Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, V3,
 } from "./types"
 import { BAG } from "./types"
 
-export const COURSE = courseJson as unknown as CourseSpec
+/** About fifteen minutes a hole: the sun moves through a round. */
+const HOLE_HOURS = 0.25
+
+export type GameOpts = {
+  seed?: number
+  difficulty?: Difficulty
+  hole?: number
+  player?: Player
+  holes?: number[]
+  onRoundOver?: (card: Card) => void
+  /** Free play by default; career and weekly rounds can't be replayed or re-timed. */
+  kind?: "free" | "career" | "weekly"
+  course?: CourseSpec
+  conditions?: Conditions
+  teeTime?: number
+  date?: [number, number, number]
+  tee?: string
+}
 
 export type Phase = "loading" | "overview" | "address" | "flight" | "result" | "holed" | "round-over" | "error" | "no-gpu"
 export type Difficulty = "learn" | "amateur" | "tour"
@@ -126,26 +144,35 @@ export class Game {
   private player: Player
   private holesOpt: number[] | null
   private onRoundOver: ((card: Card) => void) | null
+  readonly kind: NonNullable<GameOpts["kind"]>
+  private readonly course: CourseSpec
+  private readonly date: [number, number, number]
+  private readonly tee: string
+  private holeIdx = 0
 
-  constructor(opts: { seed?: number; difficulty?: Difficulty; hole?: number; player?: Player; holes?: number[]; onRoundOver?: (card: Card) => void } = {}) {
+  constructor(opts: GameOpts = {}) {
     this.seed = (opts.seed ?? Math.floor(Math.random() * 2 ** 31)) >>> 0
     this.firstHole = opts.hole ?? 1
     this.player = opts.player ?? FREE_PLAYER
     this.holesOpt = opts.holes ?? null
     this.onRoundOver = opts.onRoundOver ?? null
-    const conditions = freePlayConditions(COURSE, this.seed)
+    this.kind = opts.kind ?? "free"
+    this.course = opts.course ?? COURSES[0]
+    this.date = opts.date ?? CHAMPIONSHIP_DATE[this.course.style]
+    this.tee = opts.tee ?? "back"
+    const conditions = opts.conditions ?? freePlayConditions(this.course, this.seed)
     this.s = {
       phase: "loading",
       stage: "Starting",
       error: null,
-      course: COURSE,
+      course: this.course,
       holes: [],
       info: null,
       hole: null,
       pin: null,
       card: null,
       conditions,
-      teeTime: 16.3,
+      teeTime: opts.teeTime ?? FREE_TEE_TIME[this.course.style],
       setup: standardSetup("Driver"),
       aim: 0,
       caddie: null,
@@ -205,7 +232,7 @@ export class Game {
       const sim = new SimClient()
       this.sim = sim
       await sim.init()
-      const lc = await sim.call<{ holes: HoleMeta[] }>({ cmd: "load_course", course: COURSE })
+      const lc = await sim.call<{ holes: HoleMeta[] }>({ cmd: "load_course", course: this.course })
       if (this.disposed) return
       this.set({ holes: lc.holes })
       this.set({ stage: "Starting the renderer" })
@@ -219,7 +246,7 @@ export class Game {
       this.input = new SwingInput(pad, (d) => void this.onSwing(d), (s, dev) => this.onLive(s, dev), (dev) => this.onSwingStart(dev))
       const holes = this.roundHoles()
       const r = await sim.call<{ state: HoleState; pin: P2; index: number }>({
-        cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions: this.s.conditions, player: this.player, seed: this.seed,
+        cmd: "round_start", course: this.course.id, holes, tee: this.tee, conditions: this.s.conditions, player: this.player, seed: this.seed,
       })
       this.roundStart = performance.now()
       this.last = performance.now()
@@ -243,9 +270,10 @@ export class Game {
     const world = this.world!
     this.flight = null
     this.set({ phase: "loading", stage: "Reading the hole", hole: state, pin, lastShot: null, lieView: false })
-    const info = await sim.call<HoleInfo>({ cmd: "hole_info", course: COURSE.id, hole: state.number })
-    await world.loadHole(sim, COURSE, info, this.lite, (stage) => this.set({ stage }))
-    world.setTime(COURSE, CHAMPIONSHIP_DATE[COURSE.style], this.s.teeTime)
+    const info = await sim.call<HoleInfo>({ cmd: "hole_info", course: this.course.id, hole: state.number })
+    await world.loadHole(sim, this.course, info, this.lite, (stage) => this.set({ stage }))
+    this.holeIdx = Math.max(0, this.roundHoles().indexOf(state.number))
+    this.setSun()
     world.wind = this.s.conditions.wind
     const tee = state.ball.p
     const aim = this.defaultAim(info, state.ball, pin)
@@ -259,8 +287,17 @@ export class Game {
   }
 
   setTeeTime(hours: number) {
+    if (this.kind !== "free") return
     this.set({ teeTime: hours })
-    this.world?.setTime(COURSE, CHAMPIONSHIP_DATE[COURSE.style], hours)
+    this.setSun()
+  }
+
+  /** The sun for this hole: the tee time plus the holes played, kept inside daylight. */
+  private setSun() {
+    const c = this.course
+    const [first, last] = daylight(c.lat, c.lon, c.utc_offset_h, this.date)
+    const h = Math.min(last, Math.max(first, this.s.teeTime + HOLE_HOURS * this.holeIdx))
+    this.world?.setTime(c, this.date, h)
   }
 
   // --- address ----------------------------------------------------------------------------
@@ -304,7 +341,7 @@ export class Game {
     let caddie: CaddieRead | null = null
     try {
       caddie = await sim.call<CaddieRead>({
-        cmd: "caddie", course: COURSE.id, hole: hs.number, conditions: this.s.conditions, player: this.player,
+        cmd: "caddie", course: this.course.id, hole: hs.number, conditions: this.s.conditions, player: this.player,
         ball: hs.ball.p, lie: hs.ball.lie, target: pin, bag: BAG,
       })
     } catch (e) {
@@ -544,15 +581,15 @@ export class Game {
   /** Play the hole again from the tee (free play only). */
   async replay() {
     const sim = this.sim
-    if (!sim) return
+    if (!sim || this.kind !== "free") return
     this.seed = (this.seed + 1) >>> 0
-    const conditions = freePlayConditions(COURSE, this.seed)
+    const conditions = freePlayConditions(this.course, this.seed)
     this.set({ conditions, shots: [], card: null, practiceSwings: [] })
     if (this.world) this.world.wind = conditions.wind
     const holes = this.roundHoles()
     await sim.call({ cmd: "round_end" })
     const r = await sim.call<{ state: HoleState; pin: P2 }>({
-      cmd: "round_start", course: COURSE.id, holes, tee: "back", conditions, player: this.player, seed: this.seed,
+      cmd: "round_start", course: this.course.id, holes, tee: this.tee, conditions, player: this.player, seed: this.seed,
     })
     this.roundStart = performance.now()
     this.lastTRound = -10
@@ -562,7 +599,7 @@ export class Game {
   /** Free play runs from the chosen hole to the last. */
   private roundHoles() {
     if (this.holesOpt) return this.holesOpt
-    const all = COURSE.holes.map((h) => h.number)
+    const all = this.course.holes.map((h) => h.number)
     const from = all.indexOf(this.firstHole)
     return from > 0 ? all.slice(from) : all
   }
