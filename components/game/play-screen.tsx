@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Game } from "@/game/play"
 import { eventConditions, eventTeeTime } from "@/game/conditions"
+import { GALLERY } from "@/game/audio"
 import { Hud, NoGpu, type Carry } from "./hud"
 import * as E from "@/lib/career/engine"
 import { loadSave, writeSave } from "@/lib/career/store"
@@ -98,6 +99,8 @@ export default function PlayScreen() {
           seed: (seed ^ Math.imul(round, 0x9e3779b1)) >>> 0,
           conditions: eventConditions(course, seed, round, teeTime),
           teeTime,
+          // Bigger events draw bigger galleries, and more of them come out for the last round.
+          gallery: Math.round((GALLERY[slot.event.tier] ?? 0) * (round >= slot.event.rounds ? 1.5 : 1)),
           date: E.eventDate(c, slot.week, round),
           player: E.player(c),
           holes: E.holesFor(entry.mode),

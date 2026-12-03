@@ -30,7 +30,7 @@ import { join } from "node:path"
 
 const [, , baseUrl, scenario = "hole", width = "1920", height = "1080"] = process.argv
 if (!baseUrl) {
-  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose> [width] [height]")
+  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose|sound> [width] [height]")
   process.exit(2)
 }
 const W = Number(width)
@@ -607,6 +607,77 @@ async function poses() {
   return { clubs: out }
 }
 
+async function sounds() {
+  await open(`seed=${process.env.SEED ?? "11"}`)
+  // Nothing may start before the player's first key or press.
+  const before = await js(`window.__magnus.game.sound.running`)
+  await enter()
+  await toAddress()
+  // Each strike rendered offline and measured: a thin iron should ring higher and longer than a
+  // clean one, a fat one should be duller (more low end, lower centroid), and a driver should
+  // ring longer than an iron. WAV=dir also writes each one and a joined strikes.wav.
+  const base = { clubMph: 92, ballMph: 123, toe: 0, high: 0, thin: false, fatM: 0, attackDeg: -4.5, lie: "Fairway" }
+  const cases = [
+    ["iron7-centre", { ...base, club: "Iron7" }],
+    ["iron7-thin", { ...base, club: "Iron7", thin: true, high: -0.018, ballMph: 112 }],
+    ["iron7-fat", { ...base, club: "Iron7", fatM: 0.03, ballMph: 95 }],
+    ["iron7-toe", { ...base, club: "Iron7", toe: 0.022, ballMph: 113 }],
+    ["iron7-shank", { ...base, club: "Iron7", toe: -0.03, ballMph: 90 }],
+    ["iron7-deep-rough", { ...base, club: "Iron7", lie: "DeepRough", ballMph: 110 }],
+    ["driver-centre", { ...base, club: "Driver", clubMph: 115, ballMph: 171, attackDeg: -0.9, lie: "Tee" }],
+    ["driver-toe", { ...base, club: "Driver", clubMph: 115, ballMph: 160, toe: 0.02, attackDeg: -0.9, lie: "Tee" }],
+    ["sandwedge-bunker", { ...base, club: "SandWedge", clubMph: 70, ballMph: 40, fatM: 0.05, lie: "BunkerClean" }],
+    ["putter", { ...base, club: "Putter", clubMph: 5, ballMph: 6, attackDeg: 1, lie: "Green" }],
+  ]
+  const wavDir = process.env.WAV
+  if (wavDir) mkdirSync(wavDir, { recursive: true })
+  const table = {}
+  for (const [name, st] of cases) {
+    await js(`window.__magnus.game.sound.render(${JSON.stringify(st)}, ${!!wavDir}).then((r) => { window.__snd = r })`)
+    const r = await waitFor(`window.__snd`, 20000, 50)
+    await js(`window.__snd = null`)
+    if (wavDir && r.wav) writeFileSync(join(wavDir, `${name}.wav`), Buffer.from(r.wav, "base64"))
+    table[name] = { centroidHz: Math.round(r.centroidHz), ringMs: Math.round(r.ringMs), lowShare: Math.round(r.lowShare * 1000) / 1000, peak: Math.round(r.peak * 1000) / 1000 }
+  }
+  if (wavDir) {
+    // One file, each strike then a beat of silence, in the table's order.
+    const list = cases.map(([n]) => `file '${join(wavDir, `${n}.wav`)}'\nfile '${join(wavDir, "gap.wav")}'`).join("\n")
+    execFileSync("/opt/homebrew/bin/ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "0.5", "-c:a", "pcm_s16le", join(wavDir, "gap.wav")])
+    writeFileSync(join(wavDir, "list.txt"), list)
+    execFileSync("/opt/homebrew/bin/ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(wavDir, "list.txt"), "-c:a", "pcm_s16le", join(wavDir, "strikes.wav")])
+  }
+  // A real stroke through the page: the gesture starts the context, the swing logs a strike,
+  // and the ball's landing logs by surface.
+  await js(`window.__magnus.game.setClub("Iron7")`)
+  const r = await swing(synth({ downMs: 300, dt: 8 }))
+  await sleep(4000)
+  const fmt = `(e) => e.kind + ": " + e.detail + " (" + e.gain.toFixed(2) + ")"`
+  const live = await js(`(() => { const s = window.__magnus.game.sound; s.applaud(1); return { running: s.running, level: s.level, log: s.log.map(${fmt}) } })()`)
+  // Free play has no gallery (above, silent); a 150-strong one applauds.
+  live.applause = await js(`(() => { const s = window.__magnus.game.sound; s.gallery = 150; s.applaud(0.8); return s.log.slice(-1).map(${fmt}) })()`)
+  const t = table
+  return {
+    table,
+    shot: r.shot ? { speed_mph: Math.round(r.shot.prepared.delivered.delivery.speed * 22.37) / 10, outcome: r.shot.outcome } : r,
+    runningBeforeGesture: before,
+    live,
+    checks: {
+      thinRingsLonger: t["iron7-thin"].ringMs > t["iron7-centre"].ringMs * 2.5,
+      thinIsBrighter: t["iron7-thin"].centroidHz > t["iron7-centre"].centroidHz,
+      fatIsDuller: t["iron7-fat"].centroidHz < t["iron7-centre"].centroidHz,
+      toeRingsLonger: t["iron7-toe"].ringMs > t["iron7-centre"].ringMs,
+      driverLouderAndBrighterThanIron: t["driver-centre"].peak > t["iron7-centre"].peak && t["driver-centre"].centroidHz > t["iron7-centre"].centroidHz,
+      driverToeDullerAndLonger: t["driver-toe"].centroidHz < t["driver-centre"].centroidHz && t["driver-toe"].ringMs > t["driver-centre"].ringMs,
+      roughMufflesTheClick: t["iron7-deep-rough"].peak < t["iron7-centre"].peak * 0.75 && t["iron7-deep-rough"].centroidHz < t["iron7-centre"].centroidHz,
+      startedOnGesture: live.running && !before,
+      strikeLogged: live.log.some((l) => l.startsWith("strike:") && !l.endsWith("(0.00)")),
+      landingLogged: live.log.some((l) => l.startsWith("ball:")),
+      galleryApplauds: live.applause.some((l) => l.startsWith("applause:") && !l.endsWith("(0.00)")),
+      nobodyWatchingIsSilent: !live.log.some((l) => l.startsWith("applause:")),
+    },
+  }
+}
+
 async function load() {
   await send("Network.enable")
   await send("Network.setCacheDisabled", { cacheDisabled: true })
@@ -632,6 +703,7 @@ try {
   else if (scenario === "load") out = await load()
   else if (scenario === "frame") out = await frame()
   else if (scenario === "pose") out = await poses()
+  else if (scenario === "sound") out = await sounds()
   else throw new Error(`unknown scenario ${scenario}`)
   console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)

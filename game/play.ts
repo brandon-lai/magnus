@@ -10,11 +10,12 @@ import { World, type Backend, type HoleLoad } from "./render/world"
 import { SwingInput, type SwingDone } from "./input/swing"
 import { CHAMPIONSHIP_DATE, FREE_PLAYER, FREE_TEE_TIME, freePlayConditions } from "./conditions"
 import { daylight } from "./sun"
+import { Sound, type Level } from "./audio"
 import type {
   Analysis, Ball, CaddieRead, Card, ClubId, Conditions, CourseSpec, Delivered, Device, HoleInfo, HoleState, P2, Prepared,
   Player, Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, V3,
 } from "./types"
-import { BAG } from "./types"
+import { BAG, MS_TO_MPH } from "./types"
 
 /** About fifteen minutes a hole: the sun moves through a round. */
 const HOLE_HOURS = 0.25
@@ -33,6 +34,8 @@ export type GameOpts = {
   teeTime?: number
   date?: [number, number, number]
   tee?: string
+  /** People watching (career events by tier; nobody in free play or the weekly medal). */
+  gallery?: number
 }
 
 export type Phase = "loading" | "overview" | "address" | "flight" | "result" | "holed" | "round-over" | "error" | "no-gpu"
@@ -73,6 +76,7 @@ export type GameState = {
   camStyle: CamStyle
   firstPerson: boolean
   lieView: boolean
+  sound: Level
   stats: Stats
 }
 
@@ -155,6 +159,8 @@ export class Game {
   private readonly date: [number, number, number]
   private readonly tee: string
   private holeIdx = 0
+  /** Sound starts on the player's first gesture (game/audio.ts). */
+  readonly sound: Sound
 
   constructor(opts: GameOpts = {}) {
     const seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31)
@@ -170,6 +176,8 @@ export class Game {
     this.date = opts.date ?? CHAMPIONSHIP_DATE[this.course.style]
     this.tee = opts.tee ?? "back"
     const conditions = opts.conditions ?? freePlayConditions(this.course, this.seed)
+    this.sound = new Sound()
+    this.sound.gallery = opts.gallery ?? 0
     this.s = {
       phase: "loading",
       stage: "Starting",
@@ -198,6 +206,7 @@ export class Game {
       camStyle: "broadcast",
       firstPerson: false,
       lieView: false,
+      sound: this.sound.level,
       stats: { fps: 0, frameMs: 0, gpuMs: null, ratio: 1, physicsMs: 0, physicsMax: 0, latencyMs: null, backend: null },
     }
   }
@@ -465,6 +474,11 @@ export class Game {
     this.updateGuide()
   }
 
+  setSound(l: Level) {
+    this.sound.setLevel(l)
+    this.set({ sound: l })
+  }
+
   setCamStyle(c: CamStyle) {
     this.set({ camStyle: c })
   }
@@ -507,6 +521,7 @@ export class Game {
         })
         const ps: PracticeSwing = { analysis: r.analysis, delivered: r.delivered ?? null, trace: d.trace }
         if (r.delivered) this.world?.golfer.deliver(r.delivered.delivery.path_deg, r.delivered.delivery.face_deg, this.s.setup)
+        if (r.delivered && this.s.setup.club !== "Putter") this.sound.whoosh(r.delivered.delivery.speed * MS_TO_MPH)
         this.world?.golfer.practiced()
         this.set({ practiceSwings: [ps, ...this.s.practiceSwings].slice(0, 5), fault: r.analysis.fault ? FAULT[r.analysis.fault] : null })
       } catch (e) {
@@ -537,6 +552,13 @@ export class Game {
     const dv = r.prepared.delivered?.delivery
     if (dv) this.world?.golfer.deliver(dv.path_deg, dv.face_deg, this.s.setup)
     else this.world?.golfer.strike()
+    const parts = r.prepared.delivered?.parts
+    if (dv && parts && r.prepared.launch) {
+      this.sound.strike({
+        club: dv.club, clubMph: dv.speed * MS_TO_MPH, ballMph: r.prepared.launch.ball_speed * MS_TO_MPH, toe: dv.strike_toe, high: dv.strike_high,
+        thin: parts.thin, fatM: parts.fat_m, attackDeg: dv.attack_deg, lie: hs.ball.lie,
+      })
+    }
     const marks = { seen: d.impactSeenAt, sent: d.sentAt, sim: performance.now(), work: sim.lastMs }
     this.lastTRound = tRound
     this.world!.roundT = tRound
@@ -572,7 +594,11 @@ export class Game {
           f.v.subVectors(np, f.p).divideScalar(Math.max(1e-3, r.t - f.lastT))
           f.lastT = r.t
           f.p.copy(np)
-          for (const e of r.events) if (e.kind !== "Launch" && e.kind !== "Tree") f.landed = true
+          for (const e of r.events) {
+            if (e.kind !== "Launch" && e.kind !== "Tree") f.landed = true
+            const at = this.world?.hear(e.p)
+            if (at) this.sound.event(e.kind, e.surface, e.speed, at.dist, at.pan)
+          }
           if (!f.landed) this.world!.tracer.push(np.x, np.y, np.z)
           if (r.done) {
             f.done = true
@@ -596,6 +622,16 @@ export class Game {
     const rec: ShotRecord = { prepared: f.prepared, finish, trace: f.trace, latencyMs: f.latencyMs, caddie: f.caddie }
     const rest = finish.result.rest
     f.p.set(rest[0], rest[1], rest[2])
+    // The gallery (if there is one) applauds a holed shot, and an approach that finishes close.
+    const pin = this.s.pin
+    if (pin) {
+      const start = f.prepared.start
+      if (finish.result.end === "Holed") this.sound.applaud(f.putt ? 0.5 + 0.5 * clamp(Math.hypot(pin[0] - start[0], pin[1] - start[2]) / 10, 0, 1) : 1)
+      else if (!f.putt && finish.result.surface === "Green") {
+        const d = Math.hypot(pin[0] - rest[0], pin[1] - rest[2])
+        if (d < 4) this.sound.applaud(0.35 + 0.35 * (1 - d / 4))
+      }
+    }
     // The finished flight stays, holding the ball where it stopped until the walk.
     this.set({ phase: "result", lastShot: rec, shots: [...this.s.shots, rec], hole: finish.hole, card: finish.card })
   }
@@ -678,6 +714,7 @@ export class Game {
       world.ball.place(x, y, z, y, world.camera, world.canvas.clientHeight || 1)
     }
     world.frame(dt, now / 1000, true)
+    this.sound.setWind(world.windSpeed)
     if (f && !f.shown) {
       f.shown = true
       const shownAt = performance.now()
@@ -733,5 +770,6 @@ export class Game {
     this.input?.dispose()
     this.world?.dispose()
     this.sim?.dispose()
+    this.sound.dispose()
   }
 }

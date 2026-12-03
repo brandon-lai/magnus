@@ -54,6 +54,8 @@ export class World {
   course: CourseSpec | null = null
   info: HoleInfo | null = null
   wind: Wind | null = null
+  /** Wind at head height this frame, m/s (the sound's wind bed follows it). */
+  windSpeed = 0
   /** Seconds on the round clock (gusts), set by the game. */
   roundT = 0
   private holeGroup = new THREE.Group()
@@ -198,6 +200,18 @@ export class World {
    * toward the golfer (who stands on the left of the line for a right-hander), with the
    * ball low in the frame so the golfer, the ball and the shot ahead are all in view.
    */
+  /** How far a point is from the camera, and how far to its side (-1 left to 1 right), for sound. */
+  hear(p: V3) {
+    const c = this.camera.position
+    const dx = p[0] - c.x
+    const dy = p[1] - c.y
+    const dz = p[2] - c.z
+    const dist = Math.hypot(dx, dy, dz)
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0)
+    const pan = dist > 1e-3 ? (right.x * dx + right.y * dy + right.z * dz) / dist : 0
+    return { dist, pan }
+  }
+
   address(ball: V3, aim: number, target: THREE.Vector3 | null, putt: boolean, first = false) {
     const f = new THREE.Vector3(Math.cos(aim), 0, Math.sin(aim))
     const r = new THREE.Vector3(-f.z, 0, f.x)
@@ -464,6 +478,7 @@ export class World {
     this.water?.update(t, wx, wz, this.light)
     const [fx, fz] = w ? windAt(w, this.roundT, 2.2) : [0, 0]
     this.flag.update(t, fx, fz)
+    this.windSpeed = Math.hypot(fx, fz)
     this.sky.dome.position.copy(this.camera.position)
     this.sky.dome.scale.setScalar(8000)
     this.tracer.update(this.camera, this.canvas.clientHeight || 1)

@@ -184,6 +184,36 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
   - At 0.15, a smooth 3:1 tempo varies by about as much as a club golfer's tempo does from swing to swing.
   - It never reaches zero, because pressure never does.
 
+### The golfer and the camera
+
+- **The golfer is procedural, not motion-captured** (`game/pose.ts`, `game/render/golfer.ts`). The PRD allows procedural IK, and no CC0 capture of a golf swing turned up that we could match to our own stroke model. The address is built backwards from the club, as a fitter would: the club's lie and length put the hands, the hands put the shoulders, the shoulders put the hips, and the hips put the feet. Stance width, open or closed stance, ball position, weight and grip-down all move the body.
+- **What the body does on screen is what the hands did.** The live stroke drives the backswing and the downswing sample by sample, so a quick transition looks quick. The path and face the sim delivered shape the release: an out-to-in path swings the follow-through left, across the body, and the clubhead turns through impact with the face the sim delivered, so an open face stays open into the follow-through. A practice swing is drawn the same way, without a ball.
+- **The camera speaks the broadcast's language:**
+  - at address, from behind the golfer down the line, with the ball about 72% down the frame (the TV framing);
+  - in flight, the camera holds while the tracer draws, then cuts ahead to a reverse angle from beside the landing, or from behind the pin when the ball is coming into the green;
+  - on the green, a putt camera far enough back to hold the whole golfer, the ball and the cup;
+  - a ball-follow camera, chosen in the menu;
+  - first person at address, chosen in the menu, for purists. The golfer is hidden there and in the close lie view.
+
+### Sound
+
+- **Every sound is synthesised in the browser with WebAudio** (`game/audio.ts`). There are no audio files to download or license, and the strike can follow the contact exactly, which recordings can't. A sample library would need dozens of recordings per club to say what one formula says.
+- **The strike tells you the contact before the flight does** (PRD: "a thin 7-iron sounds wrong before you see it"):
+  - a clean iron is a short, bright click, with the divot after the ball on a descending blow;
+  - a thin iron is the leading edge on the ball's equator: no compression, and a high sting that rings about three times as long;
+  - a fat iron is the ground first, a low thud, then the ball, muffled;
+  - off the sweet spot, the head's own modes ring on; far out on the heel you hear the hosel;
+  - a driver is the loudest and brightest sound in the bag, and it goes dull off the toe;
+  - grass between the face and the ball takes the click off;
+  - a bunker shot is a splash, because the club never touches the ball;
+  - a putter is a short tock.
+
+  `node scripts/drive.mjs <url> sound` renders each strike offline and measures its brightness (spectral centroid) and ring time, then checks each of those claims.
+- **The ball** lands by surface: a thud on the fairway, a soft one on the green, a swish in the rough and a sandy one in a bunker. The cup rattles, and water splashes. Each is panned and quietened by how far it is from the camera.
+- **Wind** is a low bed that follows the gust at head height.
+- **The gallery scales with the event.** Nobody is watching a local event, free play or the weekly medal. A junior event draws 25, college 40, a mid-amateur 30, open qualifying 120, an elite amateur 150, and a team match 1,500, with half as many again for a final round. Those numbers are my own. A holed putt, a chip-in or an approach stopped close gets applause from the people who'd see it.
+- **Nothing makes a sound until the player's first press, tap or key,** which is both the browser's rule and the PRD's. The menu's Sound setting is On, Quiet or Off, and the choice is kept in this browser only.
+
 ### Courses: three originals, in three styles
 
 | Course | Style | Where (invented) | Par, back tees | What it asks |

@@ -419,6 +419,15 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
             First person at address
           </DropdownMenuCheckboxItem>
         </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Sound</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={s.sound} onValueChange={(v) => game.setSound(v as GameState["sound"])}>
+            <DropdownMenuRadioItem value="full">On</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="low">Quiet</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
         {/* Career and weekly rounds keep the event's tee time, and a hole can't be played twice. */}
         {game.kind === "free" && (
           <>
