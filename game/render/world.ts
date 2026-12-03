@@ -54,6 +54,14 @@ export class World {
   private maxRatio = 1
   private frameMs = 16.7
   private resLocked = false
+  /** GPU time per frame from timestamp queries (null where the backend can't time). */
+  gpuMs: number | null = null
+  private gpuFrames = 0
+  private gpuT = 0
+  private gpuPending = false
+  /** Without GPU timing: a resolution cut on trial, kept only if frames got faster. */
+  private trial: { at: number; before: number; ratio: number } | null = null
+  private adaptAfter = 0
 
   // Camera rig state.
   mode: CamMode = "overview"
@@ -69,7 +77,7 @@ export class World {
     readonly canvas: HTMLCanvasElement,
     forceWebGL: boolean,
   ) {
-    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL, reversedDepthBuffer: true })
+    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL, reversedDepthBuffer: true, trackTimestamp: true })
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -300,18 +308,59 @@ export class World {
     this.camera.updateProjectionMatrix()
   }
 
-  /** Dynamic resolution: hold 60 fps by trading pixels, within [0.6, device] ratio. */
-  private adapt(dt: number) {
+  /** Read back GPU time a few times a second; three sums every timed pass since the last read. */
+  private timeGpu(dt: number) {
+    if (!(this.renderer.backend as unknown as { trackTimestamp?: boolean }).trackTimestamp) return
+    this.gpuFrames++
+    this.gpuT += dt
+    if (this.gpuPending || this.gpuT < 0.25) return
+    const n = this.gpuFrames
+    this.gpuFrames = 0
+    this.gpuT = 0
+    this.gpuPending = true
+    this.renderer
+      .resolveTimestampsAsync("render")
+      .then((ms) => {
+        if (typeof ms === "number" && ms > 0 && n > 0) this.gpuMs = this.gpuMs == null ? ms / n : this.gpuMs * 0.5 + (ms / n) * 0.5
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.gpuPending = false
+      })
+  }
+
+  /**
+   * Dynamic resolution: hold 60 fps by trading pixels, within [0.6, device] ratio. It
+   * steers by GPU time where the backend can measure it. The frame interval alone can't
+   * tell a slow GPU from a capped frame rate (a browser's energy saver or a 30 Hz screen
+   * holds frames at 33 ms whatever the load), so without GPU timing a cut is a trial:
+   * kept only if frames got faster, otherwise undone and not retried for a while.
+   */
+  private adapt(dt: number, now: number) {
     this.frameMs = this.frameMs * 0.95 + dt * 1000 * 0.05
+    if (now < this.adaptAfter) return
     const min = Math.max(0.6, this.maxRatio * 0.5)
+    const gpu = this.gpuMs
     let r = this.pixelRatio
-    if (this.frameMs > 19 && r > min) r = Math.max(min, r * 0.9)
-    else if (this.frameMs < 14 && r < this.maxRatio) r = Math.min(this.maxRatio, r * 1.05)
+    if (gpu != null) {
+      if (gpu > 12 && r > min) r = Math.max(min, r * 0.9)
+      else if (gpu < 7 && r < this.maxRatio) r = Math.min(this.maxRatio, r * 1.05)
+    } else if (this.trial) {
+      if (now - this.trial.at < 1.5) return
+      if (this.frameMs > this.trial.before * 0.93) {
+        r = this.trial.ratio
+        this.adaptAfter = now + 30
+      }
+      this.trial = null
+    } else if (this.frameMs > 19 && r > min) {
+      this.trial = { at: now, before: this.frameMs, ratio: r }
+      r = Math.max(min, r * 0.9)
+    } else if (this.frameMs < 14 && r < this.maxRatio) r = Math.min(this.maxRatio, r * 1.05)
     if (Math.abs(r - this.pixelRatio) > 0.01) {
       this.pixelRatio = r
       this.resLocked = true
       this.renderer.setPixelRatio(r)
-      this.frameMs = 16.7
+      if (gpu != null) this.adaptAfter = now + 0.5
     }
   }
 
@@ -320,7 +369,8 @@ export class World {
   }
 
   frame(dt: number, now: number, adapt: boolean) {
-    if (adapt) this.adapt(dt)
+    this.timeGpu(dt)
+    if (adapt) this.adapt(dt, now)
     // Camera.
     if (this.walk) {
       this.walk.t += dt

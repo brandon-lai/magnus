@@ -25,7 +25,7 @@ export type PracticeSwing = { analysis: Analysis; delivered: Delivered | null; t
 
 export type HoleMeta = { number: number; par: number; name: string; length_m: number }
 
-export type Stats = { fps: number; frameMs: number; ratio: number; physicsMs: number; physicsMax: number; latencyMs: number | null; backend: Backend | null }
+export type Stats = { fps: number; frameMs: number; gpuMs: number | null; ratio: number; physicsMs: number; physicsMax: number; latencyMs: number | null; backend: Backend | null }
 
 export type GameState = {
   phase: Phase
@@ -153,7 +153,7 @@ export class Game {
       camStyle: "broadcast",
       firstPerson: false,
       lieView: false,
-      stats: { fps: 0, frameMs: 0, ratio: 1, physicsMs: 0, physicsMax: 0, latencyMs: null, backend: null },
+      stats: { fps: 0, frameMs: 0, gpuMs: null, ratio: 1, physicsMs: 0, physicsMax: 0, latencyMs: null, backend: null },
     }
   }
 
@@ -599,6 +599,7 @@ export class Game {
           ...this.s.stats,
           fps: Math.round(1000 / Math.max(1, mean)),
           frameMs: Math.round(mean * 10) / 10,
+          gpuMs: world.gpuMs == null ? null : Math.round(world.gpuMs * 100) / 100,
           ratio: Math.round(world.resolutionScale * 100) / 100,
           physicsMs: ph.length ? Math.round((ph.reduce((a, b) => a + b, 0) / ph.length) * 1000) / 1000 : 0,
           physicsMax: ph.length ? Math.round(Math.max(...ph) * 1000) / 1000 : 0,
@@ -614,6 +615,7 @@ export class Game {
       latencies: this.latencies.slice(),
       backend: this.world?.backend ?? null,
       ratio: this.world?.resolutionScale ?? null,
+      gpuMs: this.world?.gpuMs ?? null,
     }
   }
 

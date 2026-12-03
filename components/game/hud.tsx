@@ -784,6 +784,8 @@ function StatsPlate({ s }: { s: GameState }) {
       <dd>
         {st.frameMs} ms · {st.fps} fps
       </dd>
+      <dt className="text-muted-foreground">GPU</dt>
+      <dd>{st.gpuMs === null ? "not timed" : `${st.gpuMs} ms`}</dd>
       <dt className="text-muted-foreground">Resolution</dt>
       <dd>{Math.round(st.ratio * 100)}%</dd>
       <dt className="text-muted-foreground">Physics</dt>
