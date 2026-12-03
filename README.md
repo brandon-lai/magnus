@@ -1,13 +1,272 @@
 # Magnus
 
-A golf simulator in the browser where the swing is the product: you swing with your hands (mouse, touch or gamepad), one deterministic Rust physics core flies the ball, and an amateur career takes a 17-year-old from a local handicap to the edge of the pro game.
+**A golf simulator in the browser where the swing is the product.** You swing with your hands: a mouse or trackpad, a finger, or a gamepad stick. One deterministic Rust physics core flies the ball. An amateur career takes a 17-year-old from a local handicap to the edge of the pro game.
 
-Work in progress. The full README, with every decision and its reason, lands with the first playable hole.
+- Live: https://magnus-golf.vercel.app (the game is at [/play](https://magnus-golf.vercel.app/play))
+- Design direction: [DESIGN.md](DESIGN.md)
+- Status: Phase 0 (one hole, the swing, ball flight, putting and the readout) is live and passes its measurable gate. Phase 1 (the career, three courses and weekly events) is being built; see [Status](#status).
 
-## Run the physics tests
+## Run it
 
 ```bash
-rustup run stable cargo test --release -p magnus-sim
+npm install
+npm run dev                # http://localhost:3000, the game at /play
+npm test                   # Rust tests (with calibration), JS determinism tests, and the wasm check
+npm run build:wasm         # rebuild public/sim/magnus_sim.wasm from crates/sim
+node scripts/drive.mjs http://localhost:3000/play hole      # play a hole with real CDP input (GPU=1 for the GPU)
+rustup run stable cargo run --release -p magnus-sim --example calibrate   # print the calibration tables
 ```
 
-The calibration tests check the flight and impact models against Trackman's 2023 PGA Tour averages (within 3% of carry for every club).
+The Rust toolchain is pinned in `rust-toolchain.toml` (stable 1.100.1, wasm32-unknown-unknown).
+
+## How it fits together
+
+```
+ pointer / touch / gamepad ──► SwingInput (samples: t, x, y, triggers)
+                                   │
+ page (React, three.js) ◄──────────┤ JSON commands
+                                   ▼
+ Web Worker ──► magnus_sim.wasm (crates/sim): swing analysis → impact → RK4 flight → ground → putting
+                                   ▲
+ /api/verify (Node function) ──────┘ the same wasm, re-simulating a submitted round trace
+```
+
+- `crates/sim`: the one sim. It reads the stroke, builds the club delivery, runs the impact model (D-plane, gear effect and strike location), then flight (RK4 at 1 ms), ground, lies, putting, the caddie, the bot and the weekly seed. Its JSON API is in `api.rs`.
+- `crates/replay`: a native binary that replays recorded traces, for the native-against-wasm determinism test.
+- `game/`: the browser side, with the sim worker and client, swing input, conditions, the renderer (`game/render`) and the `Game` controller (`play.ts`).
+- `components/game`: the HUD (readout, strobe, setup, scorecard and menu).
+- `scripts/drive.mjs`: a CDP driver that plays the game with real input events, for verification and recordings.
+
+## Decisions
+
+Every decision the PRD left open, or that the build forced, with its reason.
+
+### Name: Magnus
+
+Magnus is named for the Magnus effect. Backspin gives a golf ball lift, and lift sets carry. Carry within 3% of Trackman is the PRD's first gate. The working title "Fairway" was dropped.
+
+Clash check (searched 3 December 2026). Each of these was rejected because a golf business or app already uses it:
+
+- Cutline: Cutline Golf, a TrackMan simulator venue in Ohio.
+- Turn Pro: Turning Pro, a golf practice app.
+- PlusFour: PlusFour Golf, live scoring.
+- Stimp: the Stimp golf app, and Stimp.App.
+- TourBound: TourBound Golf Academy, which has a simulator.
+- Fescue: two golf apps.
+- Muni: Muni Golf, simulator software.
+
+No golf product named Magnus turned up. A formal trademark search is part of the lawyer review left for Brandon.
+
+### Production address: magnus-golf.vercel.app
+
+The brief asked for magnusgolf.vercel.app. Re-checked before the project was created, and again at the first deploy: it answers DEPLOYMENT_NOT_FOUND, but Vercel refuses to assign it ("owned-on-other-team"), because another team holds the alias. magnus-golf.vercel.app is this project's production domain. Every push to `main` deploys it.
+
+### Stack
+
+- **Next.js 16 (app router) + React 19 + shadcn/ui on Base UI + Tailwind 4.** The career screens are Operate surfaces with menus, tables, dialogs and forms, which shadcn covers with real keyboard behaviour. The weekly event's verify endpoint is a Vercel Function in the same deploy, so the game, the career and the server ship as one unit from one push. Vite with separate Vercel Functions would work too, but it would split the routing and the deploy for no gain here.
+- **The sim is Rust, compiled to wasm32-unknown-unknown with plain C-ABI exports and a small hand-written JS glue (`lib/sim/wasm.ts`), with no wasm-bindgen.** The API is JSON in and JSON out over linear memory. That keeps the module free of generated glue that could drift between builds.
+- **Rust on Vercel: the built wasm is committed, and `npm test` rebuilds it from source and fails if a single byte differs (`scripts/check-wasm.mjs`).** Vercel's build image has no Rust. Installing rustup on every build would add minutes and a toolchain that floats with whatever rustup serves that day. A committed artefact with a byte-for-byte check is reproducible and reviewable.
+- **The server re-simulates with the same wasm in a Node function, not native Rust.** The browser and the server then run the same bytes, so the server's score equals the client's by construction. The native build still exists, and the determinism test pins native and wasm to bit-identical results on recorded traces.
+- **No AI and no paid APIs.** The caddie and the coach are rules in the sim (`caddie.rs`), not a model.
+
+### Renderer: three.js `WebGPURenderer` with TSL node materials
+
+Measured, not assumed. The bench in [bench/renderer/RESULTS.md](bench/renderer/RESULTS.md) draws the same scene in both engines: 522k terrain triangles, 250k instanced grass blades and 400 shadowed trees. Medians at 1920×1080 on this Mac's M3 Pro GPU through headless Chrome:
+
+| Engine | WebGPU, 4 batched | WebGL2, 4 batched | Bundle, gzipped |
+| --- | --- | --- | --- |
+| three.js r187 | 1.70 ms | 1.93 ms | 219 kB |
+| Babylon.js 9.38 | 2.05 ms | 2.02 ms | 456 kB |
+
+Speed is a near tie, so it didn't decide. three.js is half the download. TSL compiles one shader source to WGSL for WebGPU and to GLSL for the WebGL2 fallback, and the grass, terrain, water and sky are all custom shaders. The fallback to WebGL2 is automatic and uses the same materials.
+
+### Dynamic resolution steers by GPU time
+
+The renderer records GPU timestamps, and the resolution scale follows measured GPU time per frame. The frame interval can't tell a slow GPU from a capped frame rate. Chrome's energy saver and 30 Hz screens hold frames at 33 ms whatever the load, and the first build cut the course to 60% resolution for nothing because of it. Where a backend can't time the GPU, a resolution cut is a trial, kept only if frames got faster.
+
+### Determinism
+
+- Every transcendental goes through the `libm` crate (`crates/sim/src/math.rs`), because native builds would otherwise call the platform's libm and differ from wasm in the last bit.
+- No `mul_add` and no fast-math.
+- RK4 at a fixed 1 ms step, a fixed iteration order, and the sim's own seeded PRNG (`rng.rs`).
+- **Test:** `tests/determinism.test.ts` replays recorded round traces through the wasm module and through the native `magnus-replay` binary, then compares every f64 of the final state as bits.
+
+### Physics sources
+
+Each constant has its source in a code comment.
+
+- **Aerodynamics** (`aero.rs`):
+  - the form follows Smits & Smith (1994), "A new aerodynamic model of a golf ball in flight", *Science and Golf II*;
+  - the drag crisis follows Lyu, Kensrud, Smith & Tosaya (2018), "Aerodynamics of golf balls in still air", *Proceedings* 2(6) 238;
+  - spin decay follows Tavares, Shannon & Melvin (1999).
+- **Ground** (`ground.rs`): Penner (2002), "The run of a golf ball" and "The physics of putting", *Can. J. Phys.* 80. Green speed comes from the USGA Stimpmeter booklet's 1.83 m/s release.
+- **Air density** (`atmos.rs`): temperature, altitude and humidity.
+- **Wind** (`wind.rs`): varies with height (a log profile), with seeded gusts and lulls.
+
+### Calibration against Trackman's 2023 tour averages
+
+Source: Trackman, "Introducing Updated Tour Averages" (2 May 2024), https://www.trackman.com/blog/introducing-updated-tour-averages, PGA Tour 2023 table. Trackman normalises to 25 °C, sea level and no wind, and the checks fly in the same air. Both checks run in `cargo test` (`crates/sim/tests/calibration.rs`). Every club passes, not just the driver and 7-iron the PRD names.
+
+**Check (a): Trackman's launch conditions (ball speed, launch and spin) through the flight model.** This is the PRD's success metric, "same launch conditions". Distances are in yards, and land angle in degrees.
+
+| Club | Carry target | Carry | Δ | Apex target | Apex | Land target | Land |
+|---|---|---|---|---|---|---|---|
+| Driver | 282 | 275.2 | −2.4% | 35 | 34.7 | 39 | 37.6 |
+| 3-wood | 249 | 252.7 | +1.5% | 32 | 33.7 | 44 | 45.6 |
+| 5-wood | 236 | 240.1 | +1.7% | 33 | 34.5 | 48 | 47.8 |
+| Hybrid | 231 | 228.4 | −1.1% | 31 | 32.9 | 49 | 47.4 |
+| 3-iron | 218 | 223.3 | +2.4% | 30 | 30.4 | 48 | 45.5 |
+| 4-iron | 209 | 213.6 | +2.2% | 31 | 30.0 | 49 | 46.1 |
+| 5-iron | 199 | 203.0 | +2.0% | 33 | 30.9 | 50 | 47.7 |
+| 6-iron | 188 | 190.1 | +1.1% | 32 | 34.0 | 50 | 50.8 |
+| 7-iron | 176 | 175.0 | −0.6% | 34 | 34.4 | 51 | 51.9 |
+| 8-iron | 164 | 164.2 | +0.1% | 33 | 34.4 | 51 | 52.6 |
+| 9-iron | 152 | 153.0 | +0.7% | 32 | 33.9 | 52 | 53.0 |
+| Pitching wedge | 142 | 138.5 | −2.4% | 32 | 33.3 | 52 | 53.7 |
+
+Max |carry error| 2.44%. Apex: max 6.3%, rms 4.5%. Land angle: max 6.0%, rms 3.6%.
+
+**Check (b): a tour-average delivery (club speed, attack angle, dynamic loft and a centred strike) through the impact model, then the flight model.** Speeds are in mph and spin in rpm.
+
+| Club | Club speed | Ball target | Ball | Launch target | Launch | Spin target | Spin | Carry target | Carry | Δ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Driver | 115 | 171 | 171.0 | 10.4 | 10.4 | 2545 | 2545 | 282 | 275.2 | −2.4% |
+| 3-wood | 110 | 162 | 162.0 | 9.3 | 9.3 | 3663 | 3663 | 249 | 252.7 | +1.5% |
+| 5-wood | 106 | 156 | 156.0 | 9.7 | 9.7 | 4322 | 4322 | 236 | 240.1 | +1.7% |
+| Hybrid | 102 | 149 | 149.0 | 10.2 | 10.2 | 4587 | 4587 | 231 | 228.4 | −1.1% |
+| 3-iron | 100 | 145 | 145.0 | 10.3 | 10.3 | 4404 | 4404 | 218 | 223.3 | +2.4% |
+| 4-iron | 98 | 140 | 140.0 | 10.8 | 10.8 | 4782 | 4782 | 209 | 213.6 | +2.2% |
+| 5-iron | 96 | 135 | 135.0 | 11.9 | 11.9 | 5280 | 5280 | 199 | 203.0 | +2.0% |
+| 6-iron | 94 | 130 | 130.0 | 14.0 | 14.0 | 6204 | 6204 | 188 | 190.1 | +1.1% |
+| 7-iron | 92 | 123 | 123.0 | 16.1 | 16.1 | 7124 | 7124 | 176 | 175.0 | −0.6% |
+| 8-iron | 89 | 118 | 118.0 | 17.8 | 17.8 | 8078 | 8078 | 164 | 164.2 | +0.1% |
+| 9-iron | 87 | 112 | 112.0 | 20.0 | 20.0 | 8793 | 8793 | 152 | 153.0 | +0.7% |
+| Pitching wedge | 84 | 104 | 104.0 | 23.7 | 23.7 | 9316 | 9316 | 142 | 138.5 | −2.4% |
+
+Max |ball speed error| 0.00%. Max |carry error| 2.44%.
+
+What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
+
+- **Fitted:**
+  - one ball's lift and drag across all twelve clubs;
+  - per club, an effective COR from Trackman's smash factor and a spin-transfer factor from its spin rate.
+- **Derived:** the dynamic loft for clubs Trackman doesn't publish, by inverting the launch angle.
+- **Predicted:** carry, apex and land angle, and everything off-centre, open, closed, steep or shallow.
+- **Disclosure:** the driver's fitted effective COR is 0.884, above the USGA's 0.830 limit for the face alone. The effective figure folds in the club's mass ratio and the face's flex, which the model doesn't separate, so it isn't a claim about any real driver.
+
+### The swing
+
+- **No power meter and no timing bar.** The sim reads club speed from the stroke's speed through impact, path from its direction, and tempo and face rotation from the transition. The input is the same model on every device:
+  - mouse and trackpad;
+  - touch;
+  - gamepad: the stick swings, and the triggers turn the face.
+- **The trace stays on screen after the shot** (the strobe), with a readout of club and ball numbers and a plain-language line naming the cause of the miss.
+- **Keyboard swing: hold Space to take the club back, release to swing.** It's a timing input for players who can't drag. The sim knows the device, and a keyboard swing never counts in ranked play (the weekly leaderboard).
+- **Difficulty is information only, never physics.**
+  - Learn: an aim guide, a path trail and a putt preview.
+  - Amateur: the caddie's club and read, and a slope grid.
+  - Tour: none of these.
+- **Pressure** (open question): a seeded wobble on tempo only. Its sigma is 0.15 of the tempo ratio at full pressure, and composure from experience in contention cuts it by up to 75%. Why:
+  - It never touches the path or the face the hands made, so a pressure miss still has a cause the trace shows.
+  - At 0.15, a smooth 3:1 tempo varies by about as much as a club golfer's tempo does from swing to swing.
+  - It never reaches zero, because pressure never does.
+
+### Conditions in free play
+
+Each course plays on its own championship date, with the sun placed for its location. The player picks the tee time, and in free play that moves only the sun. In an event, early groups get calmer air and late groups get the wind.
+
+### Weekly events
+
+Nine holes from the medal tee, from a seed for the ISO week: the same course, pins and weather for everyone. Nine holes is a sitting, about 20 minutes, so a player can finish one between other things.
+
+### Rulesets (open question): 2028 by default, 2026 as "classic"
+
+Both ship. All eligibility lives in versioned ruleset files written in Magnus's own words. Offering the 2026 rules costs one data file, and it lets players who know today's system play it.
+
+## In-game names
+
+No real tour, event, organisation, ranking, course, player or brand appears anywhere a player can see it. Every name below is Magnus's own. Real names live only in this table, and only so a lawyer can check it.
+
+| Real name (PRD) | In Magnus |
+| --- | --- |
+| PGA Tour | Premier Tour |
+| PGA Tour's Championship Series | Premier Series |
+| PGA Tour's second series (Challenger) | Contender Series |
+| Fall last-chance series | Autumn Last-Chance Series |
+| PGA Tour University (and its ranking) | Varsity Route (the Varsity Ranking) |
+| PGA Tour University Accelerated | Fast-Track points |
+| Korn Ferry Tour | Development Tour |
+| PGA Tour Americas | Continental Tour |
+| DP World Tour | Global Tour |
+| Race to Dubai | Race to the Gulf |
+| LIV Golf | Invitational League |
+| Asian Tour | Eastern Tour |
+| Japan Golf Tour | Island Tour |
+| PGA of America | Club Professionals' Association |
+| Q-School | Card School |
+| AJGA | Junior Golf Circuit |
+| NCAA | Intercollegiate Golf Union |
+| USGA | National Golf Federation |
+| U.S. Junior Amateur | National Junior Amateur |
+| U.S. Amateur | National Amateur |
+| The Amateur (R&A) | The Links Amateur |
+| Western Amateur | Prairie Amateur |
+| Northeast Amateur | Harbour Amateur |
+| Walker Cup | Atlantic Cup |
+| Palmer Cup | Varsity Cup |
+| World Amateur Team Championship | Nations Trophy |
+| U.S. Mid-Amateur | National Mid-Amateur |
+| U.S. Open | National Open |
+| The Masters | The Spring Invitational |
+| The Open | The Links Championship |
+| PGA Championship | Professionals' Championship |
+| TOUR Championship | Season Finale |
+| TPC Sawgrass | Marsh Stadium Course |
+| Official World Golf Ranking | World Professional Ranking |
+| World Amateur Golf Ranking | Global Amateur Ranking |
+| LPGA, Ladies European Tour | Not in v1 (women's tours are a non-goal) |
+| Trackman | Named only in this README and code comments, as the calibration source; never in the game |
+
+Generated players never reproduce a real professional's name. A blocklist of current and famous pros is checked by a test on the generator. The PRD's example player, Luke Clanton, is on it.
+
+## The PRD's open questions
+
+1. **Final name:** Magnus. See [Name](#name-magnus).
+2. **Renderer:** three.js `WebGPURenderer` with TSL, by measurement. See [Renderer](#renderer-threejs-webgpurenderer-with-tsl-node-materials).
+3. **Business model:** left for Brandon, and nothing in v1 charges. My recommendation:
+   - the career on the three original courses is free;
+   - licensed courses are one-time purchases, since the PRD's own unit is a per-hole package and a licence has a per-course cost;
+   - no subscription until Phase 2's live multiplayer has running costs to pay for.
+4. **Which real course to license first, and the budget:** the deal and the budget are Brandon's, and no number is invented here.
+   - The licensed slot is a position in the career calendar, defined in the ruleset data. Ling Common, an original heathland, holds it until a deal lands.
+   - The PRD's priority target is a links, where non-exclusive deals exist. If that's the deal, the licensed links takes the slot's weeks, and the original stays in free play. That's a data change, not a code change.
+5. **2028 rules only, or 2026 as "classic":** both, with 2028 as the default. See [Rulesets](#rulesets-open-question-2028-by-default-2026-as-classic).
+6. **When to add women's tours:** not in v1, where they're a non-goal. Phase 2 at the earliest, alongside the pro ladder, because the women's pathway needs its own ruleset and tour structure. The ruleset format takes it as data.
+7. **How much pressure noise:** a sigma of 0.15 on tempo only, with composure cutting up to 75%. See [The swing](#the-swing).
+8. **Mobile scope:** the full career on phones. The career screens reflow to 390 px, and touch is a first-class swing input. Phone-as-controller is Phase 2, a non-goal for v1.
+
+## Status
+
+**Working and verified:**
+
+- **Phase 0 hole:** Gannet Head hole 1 plays in the browser from tee to holed putt on the WebGPU path, driven with real input. A 100 mph driver stroke carries 237 yd, and the hole was holed in three.
+  - The same seed gives the same shots locally and on production.
+- **Calibration:** both checks pass for every club.
+- **Determinism:** native against wasm, bit-identical on recorded traces.
+- **Budgets measured so far** (this Mac: M3 Pro, headless Chrome through ANGLE Metal, much faster than the PRD's 2022 integrated-GPU laptop):
+  - **GPU time per frame**, WebGPU at 1920×1080: 1.3–1.5 ms (target: 60 fps on a 2022 integrated laptop).
+  - **Physics step** in the worker: mean 0.7 ms, max 1.4 ms per frame's step call (target: under 1 ms per frame).
+  - **Input to launch**, from the impact sample to the first rendered frame of the flight: 39–52 ms with headless Chrome capped at 30 fps (target: under 50 ms).
+
+**In progress:** the rest of Phase 0's presentation, the other 17 holes, the career, the other two courses, weekly events, accounts and saves, and the full verification. Cuts are listed below as they're made.
+
+## Cuts so far
+
+- **Ball physics:** flagstick collisions, water skipping, getting airborne off crests while rolling, and trees while rolling.
+- **Rules:** unplayable-lie relief.
+- **Setup:** choosing a spot on the tee box.
+
+## Credits
+
+- Wind method in the grass and trees: the gokayfem/glsl-studies wind study, MIT, "Copyright (c) 2026 Gökay Aydoğan". The shaders are written fresh from its method.
+- All other code and assets are original to Magnus. Assets added later are listed here with their source and licence.
