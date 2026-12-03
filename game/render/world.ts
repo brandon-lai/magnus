@@ -1,0 +1,384 @@
+// The scene for one hole: renderer (WebGPU first, WebGL2 fallback), light from the computed
+// sky, auto-exposure, a shadow map that follows play, and the broadcast camera rig.
+
+import * as THREE from "three/webgpu"
+import type { CourseSpec, HoleInfo, P2, V3 } from "../types"
+import type { SimClient } from "../sim/client"
+import { buildSky } from "../sky"
+import { sunPosition } from "../sun"
+import { windAt } from "../wind"
+import type { Wind } from "../types"
+import { groundAlbedo } from "./palette"
+import { SkyLight } from "./skydome"
+import { Terrain } from "./terrain"
+import { Trees } from "./trees"
+import { Water } from "./water"
+import { AimGuide, BallMesh, Flag, Tracer, cup, teeMarkers } from "./props"
+
+export type Backend = "webgpu" | "webgl2"
+
+export type CamMode = "address" | "first" | "flight" | "follow" | "landing" | "green" | "putt" | "lie" | "walk" | "overview"
+
+const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+/** Turbidity of the air by course style: sea haze on links, clear desert air. */
+const TURBIDITY = { links: 5, heathland: 4, desert: 2 } as const
+const HAZE = { links: 1.6, heathland: 1.3, desert: 0.8 } as const
+
+export class World {
+  readonly renderer: THREE.WebGPURenderer
+  readonly scene = new THREE.Scene()
+  readonly camera = new THREE.PerspectiveCamera(48, 1, 0.05, 9000)
+  readonly sky = new SkyLight()
+  readonly sun = new THREE.DirectionalLight(0xffffff, 1)
+  readonly hemi = new THREE.HemisphereLight(0xffffff, 0x333333, 1)
+  readonly ball = new BallMesh()
+  readonly tracer = new Tracer()
+  readonly aim = new AimGuide()
+  readonly flag = new Flag()
+  readonly cup = cup()
+  backend: Backend = "webgpu"
+  terrain: Terrain | null = null
+  trees: Trees | null = null
+  water: Water | null = null
+  markers: THREE.Group | null = null
+  course: CourseSpec | null = null
+  info: HoleInfo | null = null
+  wind: Wind | null = null
+  /** Seconds on the round clock (gusts), set by the game. */
+  roundT = 0
+  private holeGroup = new THREE.Group()
+  private light: [number, number, number] = [1, 1, 1]
+  private exposureTarget = 1
+  private pixelRatio = 1
+  private maxRatio = 1
+  private frameMs = 16.7
+  private resLocked = false
+
+  // Camera rig state.
+  mode: CamMode = "overview"
+  private camPos = new THREE.Vector3()
+  private camLook = new THREE.Vector3()
+  private wantPos = new THREE.Vector3()
+  private wantLook = new THREE.Vector3()
+  private cut = true
+  private walk: { from: THREE.Vector3; fromLook: THREE.Vector3; t: number; dur: number } | null = null
+  private fovWant = 48
+
+  constructor(
+    readonly canvas: HTMLCanvasElement,
+    forceWebGL: boolean,
+  ) {
+    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL, reversedDepthBuffer: true })
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.scene.add(this.sky.dome, this.sun, this.sun.target, this.hemi)
+    this.scene.add(this.holeGroup)
+    this.scene.fogNode = this.sky.fogNode()
+    this.sun.castShadow = true
+    this.sun.shadow.mapSize.set(2048, 2048)
+    this.sun.shadow.bias = -0.0004
+    this.sun.shadow.normalBias = 0.04
+    const sc = this.sun.shadow.camera
+    sc.left = -70
+    sc.right = 70
+    sc.top = 70
+    sc.bottom = -70
+    sc.near = 1
+    sc.far = 900
+    this.scene.add(this.ball.mesh, this.ball.shadow, this.tracer.group, this.aim.group, this.flag.group, this.cup)
+    this.aim.group.visible = false
+  }
+
+  async init(): Promise<Backend> {
+    await this.renderer.init()
+    const b = (this.renderer.backend as unknown as { isWebGPUBackend?: boolean }).isWebGPUBackend
+    this.backend = b ? "webgpu" : "webgl2"
+    return this.backend
+  }
+
+  /** Build everything for a hole. Resolves once the ground is baked and on screen. */
+  async loadHole(sim: SimClient, course: CourseSpec, info: HoleInfo, lite: boolean, onStage?: (s: string) => void) {
+    this.disposeHole()
+    this.course = course
+    this.info = info
+    const terrain = new Terrain(course, info)
+    await terrain.build(sim, lite, onStage)
+    this.terrain = terrain
+    this.holeGroup.add(terrain.group)
+    this.trees = new Trees(info.trees)
+    this.holeGroup.add(this.trees.group)
+    this.water = new Water(info.spec, this.sky, info.green_c)
+    this.holeGroup.add(this.water.group)
+  }
+
+  placeTee(tee: P2, aim: number) {
+    if (!this.terrain) return
+    if (this.markers) this.holeGroup.remove(this.markers)
+    this.markers = teeMarkers(0xf0ede6)
+    const rx = -Math.sin(aim)
+    const rz = Math.cos(aim)
+    this.markers.children.forEach((m, i) => {
+      const s = i === 0 ? -1 : 1
+      const x = tee[0] + rx * s * 3.2 + Math.cos(aim) * 1.2
+      const z = tee[1] + rz * s * 3.2 + Math.sin(aim) * 1.2
+      m.position.set(x, this.terrain!.heightAt(x, z) + 0.06, z)
+    })
+    this.holeGroup.add(this.markers)
+  }
+
+  placePin(pin: P2) {
+    if (!this.terrain) return
+    const y = this.terrain.heightAt(pin[0], pin[1])
+    this.flag.place(pin[0], y, pin[1])
+    this.cup.position.set(pin[0], y + 0.004, pin[1])
+  }
+
+  /** Sun and sky for a course, date and local tee time. */
+  setTime(course: CourseSpec, date: [number, number, number], hours: number) {
+    const s = sunPosition(course.lat, course.lon, course.utc_offset_h, date, hours)
+    const sky = buildSky(s.dir, course.altitude_m, TURBIDITY[course.style], groundAlbedo(course.style))
+    this.sky.update(sky, HAZE[course.style])
+    const sinEl = Math.max(0.02, s.dir[1])
+    this.sun.color.setRGB(sky.sun[0], sky.sun[1], sky.sun[2])
+    this.sun.intensity = 1
+    this.hemi.color.setRGB(sky.ambient[0], sky.ambient[1], sky.ambient[2])
+    const g = groundAlbedo(course.style)
+    const E = [0, 1, 2].map((c) => sky.sun[c] * sinEl + sky.ambient[c])
+    this.hemi.groundColor.setRGB(E[0] * g, E[1] * g, E[2] * g)
+    this.hemi.intensity = 1
+    this.light = [E[0], E[1], E[2]]
+    // Expose for a mid-grey card lit by the sun and sky: a camera operator's auto-iris.
+    this.exposureTarget = (0.58 * Math.PI) / lum(E)
+    this.renderer.toneMappingExposure = this.exposureTarget
+    return s
+  }
+
+  get sunDir(): THREE.Vector3 {
+    return this.sky.sunDir.value as THREE.Vector3
+  }
+
+  // --- camera rig -------------------------------------------------------------------------
+
+  /** Address view: behind the ball down the aim line. */
+  address(ball: V3, aim: number, target: THREE.Vector3 | null, putt: boolean, first = false) {
+    const f = new THREE.Vector3(Math.cos(aim), 0, Math.sin(aim))
+    const b = new THREE.Vector3(ball[0], ball[1], ball[2])
+    if (first) {
+      this.mode = "first"
+      this.wantPos.copy(b).addScaledVector(f, -0.35).add(new THREE.Vector3(0, 1.6, 0))
+      this.wantLook.copy(b).addScaledVector(f, 40)
+      this.wantLook.y = this.ground(this.wantLook.x, this.wantLook.z) + 1
+      this.fovWant = 55
+    } else if (putt) {
+      this.mode = "putt"
+      const d = target ? Math.min(40, Math.max(2, target.distanceTo(b))) : 8
+      this.wantPos.copy(b).addScaledVector(f, -2.4 - d * 0.04).add(new THREE.Vector3(0, 0.95 + d * 0.025, 0))
+      this.wantLook.copy(target ?? b.clone().addScaledVector(f, 6))
+      this.fovWant = 42
+    } else {
+      this.mode = "address"
+      this.wantPos.copy(b).addScaledVector(f, -3.6).add(new THREE.Vector3(0, 1.75, 0))
+      const ahead = target ? Math.min(target.distanceTo(b) * 0.7, 160) : 120
+      this.wantLook.copy(b).addScaledVector(f, ahead)
+      this.wantLook.y = this.ground(this.wantLook.x, this.wantLook.z) + ahead * 0.02
+      this.fovWant = 48
+    }
+    this.keepAboveGround(this.wantPos, 0.4)
+  }
+
+  /** Close on the ball to read the lie. */
+  lie(ball: V3, aim: number) {
+    this.mode = "lie"
+    const f = new THREE.Vector3(Math.cos(aim), 0, Math.sin(aim))
+    const r = new THREE.Vector3(-f.z, 0, f.x)
+    const b = new THREE.Vector3(ball[0], ball[1], ball[2])
+    this.wantPos.copy(b).addScaledVector(f, -0.55).addScaledVector(r, 0.35).add(new THREE.Vector3(0, 0.32, 0))
+    this.keepAboveGround(this.wantPos, 0.12)
+    this.wantLook.copy(b).add(new THREE.Vector3(0, 0.02, 0))
+    this.fovWant = 40
+  }
+
+  overview(info: HoleInfo, tee: P2) {
+    this.mode = "overview"
+    const g = new THREE.Vector3(info.green_c[0], 0, info.green_c[1])
+    const t = new THREE.Vector3(tee[0], 0, tee[1])
+    const mid = t.clone().lerp(g, 0.5)
+    const d = g.clone().sub(t)
+    const len = d.length()
+    d.normalize()
+    this.wantPos.copy(t).addScaledVector(d, -len * 0.25).add(new THREE.Vector3(0, len * 0.38, 0))
+    this.wantLook.copy(mid).addScaledVector(d, len * 0.12)
+    this.wantLook.y = this.ground(this.wantLook.x, this.wantLook.z)
+    this.fovWant = 45
+  }
+
+  /** Snap (cut) to the wanted view on the next frame. */
+  cutNow() {
+    this.cut = true
+  }
+
+  /** A walk: glide from where the camera is to the wanted view over `dur` seconds. */
+  walkTo(dur = 2.4) {
+    this.walk = { from: this.camPos.clone(), fromLook: this.camLook.clone(), t: 0, dur }
+  }
+
+  get walking() {
+    return !!this.walk
+  }
+
+  skipWalk() {
+    if (this.walk) this.walk.t = this.walk.dur
+  }
+
+  /** In flight: the camera stays put and tracks, then cuts to look back from the landing. */
+  track(p: THREE.Vector3, v: THREE.Vector3, pin: THREE.Vector3 | null, follow: boolean) {
+    if (follow) {
+      this.mode = "follow"
+      const h = new THREE.Vector3(v.x, 0, v.z)
+      if (h.lengthSq() < 1e-4) h.set(1, 0, 0)
+      h.normalize()
+      this.wantPos.copy(p).addScaledVector(h, -9).add(new THREE.Vector3(0, 2.6, 0))
+      this.keepAboveGround(this.wantPos, 1.2)
+      this.wantLook.copy(p)
+      this.cut = false
+      return
+    }
+    if (this.mode === "address" || this.mode === "first" || this.mode === "flight") {
+      this.mode = "flight"
+      this.wantLook.lerp(p, 0.25)
+      if (v.y < -2 && p.y - this.ground(p.x, p.z) < 40) {
+        // Descending: predict the landing and cut to a reverse angle.
+        const g = 9.81
+        const h = Math.max(0, p.y - this.ground(p.x, p.z))
+        const tf = (v.y + Math.sqrt(v.y * v.y + 2 * g * h)) / g
+        const land = p.clone().addScaledVector(new THREE.Vector3(v.x, 0, v.z), tf * 0.8)
+        land.y = this.ground(land.x, land.z)
+        const dir = new THREE.Vector3(v.x, 0, v.z).normalize()
+        const side = new THREE.Vector3(-dir.z, 0, dir.x)
+        if (pin && pin.distanceTo(land) < 45) {
+          this.mode = "green"
+          const back = pin.clone().sub(land).setY(0)
+          if (back.lengthSq() < 1) back.copy(dir)
+          back.normalize()
+          this.wantPos.copy(pin).addScaledVector(back, 24).addScaledVector(side, 6).setY(pin.y + 3.2)
+        } else {
+          this.mode = "landing"
+          this.wantPos.copy(land).addScaledVector(dir, 38).addScaledVector(side, 10)
+          this.wantPos.y = this.ground(this.wantPos.x, this.wantPos.z) + 5.5
+        }
+        this.keepAboveGround(this.wantPos, 1.5)
+        this.wantLook.copy(p)
+        this.cut = true
+        this.fovWant = 30
+      }
+      return
+    }
+    // After the cut: follow the ball with the lens.
+    this.wantLook.copy(p)
+    if (p.distanceTo(this.camPos) < 6) this.fovWant = 50
+  }
+
+  private ground(x: number, z: number) {
+    return this.terrain ? this.terrain.heightAt(x, z) : 0
+  }
+
+  private keepAboveGround(p: THREE.Vector3, clear: number) {
+    const g = this.ground(p.x, p.z)
+    if (p.y < g + clear) p.y = g + clear
+  }
+
+  // --- frame ------------------------------------------------------------------------------
+
+  resize(w: number, h: number, dpr: number) {
+    this.maxRatio = Math.min(dpr, 2)
+    if (!this.resLocked || this.pixelRatio > this.maxRatio) this.pixelRatio = this.maxRatio
+    this.renderer.setPixelRatio(this.pixelRatio)
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / Math.max(1, h)
+    this.camera.updateProjectionMatrix()
+  }
+
+  /** Dynamic resolution: hold 60 fps by trading pixels, within [0.6, device] ratio. */
+  private adapt(dt: number) {
+    this.frameMs = this.frameMs * 0.95 + dt * 1000 * 0.05
+    const min = Math.max(0.6, this.maxRatio * 0.5)
+    let r = this.pixelRatio
+    if (this.frameMs > 19 && r > min) r = Math.max(min, r * 0.9)
+    else if (this.frameMs < 14 && r < this.maxRatio) r = Math.min(this.maxRatio, r * 1.05)
+    if (Math.abs(r - this.pixelRatio) > 0.01) {
+      this.pixelRatio = r
+      this.resLocked = true
+      this.renderer.setPixelRatio(r)
+      this.frameMs = 16.7
+    }
+  }
+
+  get resolutionScale() {
+    return this.pixelRatio
+  }
+
+  frame(dt: number, now: number, adapt: boolean) {
+    if (adapt) this.adapt(dt)
+    // Camera.
+    if (this.walk) {
+      this.walk.t += dt
+      const k = Math.min(1, this.walk.t / this.walk.dur)
+      const e = k * k * (3 - 2 * k)
+      this.camPos.lerpVectors(this.walk.from, this.wantPos, e)
+      // Arc up a little mid-walk so the glide clears the ground.
+      this.camPos.y += Math.sin(Math.PI * k) * Math.min(12, this.walk.from.distanceTo(this.wantPos) * 0.05)
+      this.camLook.lerpVectors(this.walk.fromLook, this.wantLook, e)
+      if (k >= 1) this.walk = null
+    } else if (this.cut) {
+      this.camPos.copy(this.wantPos)
+      this.camLook.copy(this.wantLook)
+      this.cut = false
+    } else {
+      const a = 1 - Math.exp(-dt * 6)
+      this.camPos.lerp(this.wantPos, a)
+      this.camLook.lerp(this.wantLook, this.mode === "flight" || this.mode === "landing" || this.mode === "green" ? 1 - Math.exp(-dt * 14) : a)
+    }
+    this.camera.position.copy(this.camPos)
+    this.camera.lookAt(this.camLook)
+    const f = this.camera.fov + (this.fovWant - this.camera.fov) * (1 - Math.exp(-dt * 4))
+    if (Math.abs(f - this.camera.fov) > 0.01) {
+      this.camera.fov = f
+      this.camera.updateProjectionMatrix()
+    }
+    // Shadows follow what the camera is looking at.
+    const focus = this.camLook.clone().lerp(this.camPos, 0.35)
+    const sd = this.sunDir
+    this.sun.target.position.copy(focus)
+    this.sun.position.copy(focus).addScaledVector(sd, 400)
+    this.sun.target.updateMatrixWorld()
+    // Wind you can see.
+    const w = this.wind
+    const t = now
+    const [wx, wz] = w ? windAt(w, this.roundT, 10) : [0, 0]
+    this.trees?.update(t, wx, wz)
+    this.water?.update(t, wx, wz, this.light)
+    const [fx, fz] = w ? windAt(w, this.roundT, 2.2) : [0, 0]
+    this.flag.update(t, fx, fz)
+    this.sky.dome.position.copy(this.camera.position)
+    this.sky.dome.scale.setScalar(8000)
+    this.tracer.update(this.camera, this.canvas.clientHeight || 1)
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  private disposeHole() {
+    this.terrain?.dispose()
+    this.holeGroup.clear()
+    this.terrain = null
+    this.trees = null
+    this.water = null
+    this.markers = null
+  }
+
+  dispose() {
+    this.disposeHole()
+    this.renderer.setAnimationLoop(null)
+    this.renderer.dispose()
+  }
+}
