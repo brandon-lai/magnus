@@ -47,6 +47,8 @@ enum Cmd {
     Field { seed: u64, #[serde(default)] size: Option<usize> },
     /// One simulated event: leaderboard, cut, bracket and ranking points.
     Event { spec: EventSpec, entrants: Vec<Entrant>, seed: u64 },
+    /// Whether a name is a real professional's, for names other players will see.
+    Blocked { name: String },
 }
 
 struct Run {
@@ -288,6 +290,7 @@ impl Engine {
                         "fingerprint": fingerprint(&r.bits) })
             }
             Cmd::Field { seed, size } => json!(crate::field::generate(seed, size.unwrap_or(crate::field::FIELD_SIZE).min(6000))),
+            Cmd::Blocked { name } => json!({ "blocked": crate::field::is_blocked(&name) }),
             Cmd::Event { spec, entrants, seed } => {
                 if entrants.len() < 2 || entrants.len() > 400 {
                     return err("an event needs 2 to 400 entrants");

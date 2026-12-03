@@ -4,7 +4,11 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as account from "@/app/api/account/route"
 import { GET as boardGet, POST as boardPost } from "@/app/api/leaderboard/route"
+import * as saves from "@/app/api/saves/route"
+import * as save from "@/app/api/saves/[id]/route"
+import * as traces from "@/app/api/traces/route"
 import { POST as verify } from "@/app/api/verify/route"
 import { GET as weekly } from "@/app/api/weekly/route"
 
@@ -95,11 +99,32 @@ describe("/api/weekly", () => {
   })
 })
 
-describe("/api/leaderboard without a database", () => {
-  it("refuses to read or write, and says why", async () => {
-    for (const res of [await boardGet(), await boardPost()]) {
+describe("without a database", () => {
+  it("refuses everything that would store or read stored data, and says why", async () => {
+    const ctx = { params: Promise.resolve({ id: "career-1" }) }
+    const req = (method = "GET", body?: unknown) =>
+      new Request("http://magnus.test/", { method, headers: { authorization: `Bearer mgk_${"A".repeat(32)}` }, body: body === undefined ? undefined : JSON.stringify(body) })
+    const responses = [
+      await boardGet(req()),
+      await boardPost(req("POST", round())),
+      await account.POST(req("POST", { name: "Ailsa Brodie" })),
+      await account.GET(req()),
+      await account.PATCH(req("PATCH", { name: "Ailsa Brodie" })),
+      await account.DELETE(req("DELETE")),
+      await saves.GET(req()),
+      await save.GET(req(), ctx),
+      await save.PUT(req("PUT", {}), ctx),
+      await save.DELETE(req("DELETE"), ctx),
+      await traces.DELETE(req("DELETE")),
+    ]
+    for (const res of responses) {
       expect(res.status).toBe(503)
       expect((await res.json()).error).toMatch(/no database/)
     }
+  })
+
+  it("says there were never any traces to delete", async () => {
+    const res = await traces.DELETE(new Request("http://magnus.test/api/traces", { method: "DELETE" }))
+    expect((await res.json()).error).toMatch(/never kept a swing trace/)
   })
 })

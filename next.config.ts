@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
     "/api/verify": ["./public/sim/magnus_sim.wasm"],
     "/api/weekly": ["./public/sim/magnus_sim.wasm"],
     "/api/leaderboard": ["./public/sim/magnus_sim.wasm"],
+    "/api/account": ["./public/sim/magnus_sim.wasm"],
   },
 }
 

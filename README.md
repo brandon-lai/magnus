@@ -13,11 +13,14 @@ npm install
 npm run dev                # http://localhost:3000, the game at /play
 npm test                   # Rust tests (with calibration), JS determinism tests, and the wasm check
 npm run build:wasm         # rebuild public/sim/magnus_sim.wasm from crates/sim
+DATABASE_URL=postgres://localhost:5432/magnus npm run db:migrate   # optional: accounts, the weekly board and cloud saves
 node scripts/drive.mjs http://localhost:3000/play hole      # play a hole with real CDP input (GPU=1 for the GPU)
 rustup run stable cargo run --release -p magnus-sim --example calibrate   # print the calibration tables
 ```
 
 The Rust toolchain is pinned in `rust-toolchain.toml` (stable 1.100.1, wasm32-unknown-unknown).
+
+Everything runs without a database. With local Postgres running, `npm test` also runs the database integration tests (`tests/db.test.ts`): they create a throwaway database, apply `supabase/migrations`, drive the real route handlers and drop it again. Set `TEST_PG_ADMIN_URL` if your server isn't at `postgres://localhost:5432/postgres`.
 
 ## How it fits together
 
@@ -39,7 +42,9 @@ The Rust toolchain is pinned in `rust-toolchain.toml` (stable 1.100.1, wasm32-un
 - `app/api`: the server, which runs the same `public/sim/magnus_sim.wasm` in Node (bundled through `outputFileTracingIncludes`).
   - `GET /api/weekly` returns this week's event from the server's UTC clock.
   - `POST /api/verify` takes `{trace, claimed, fingerprint}`, re-simulates every swing and returns the score the swings produce. It answers 200 when the round checks out, and 422 with reasons when the card, the shots, the week or the plausibility check fails. A round finished up to a day after the week rolls over still counts for its week.
-  - `/api/leaderboard` refuses with 503 and a plain message while there's no database (`lib/db.ts`, `hasDatabase`).
+  - `GET /api/leaderboard?week=` reads a week's board. `POST /api/leaderboard` takes the same body as `/api/verify` with a player key, checks the round again and posts it.
+  - `/api/account` (POST, GET, PATCH, DELETE) makes, reads, renames and deletes a player key. `/api/saves` and `/api/saves/[id]` back up careers. `DELETE /api/traces` deletes your swing traces from the server. `/api/cron/purge` runs daily to delete traces past their keeping time.
+  - Every route that stores something, or reads what was stored, answers 503 with a plain message while there's no database (`lib/db.ts`, `hasDatabase()`).
 
 ## Decisions
 
@@ -209,6 +214,19 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
 
 Nine holes from the medal tee, from a seed for the ISO week: the same course, pins and weather for everyone. The course rotates through the three by week. Nine holes is a sitting, about 20 minutes, so a player can finish one between other things.
 
+### Accounts, the weekly board and cloud saves
+
+- **The database is Postgres, built and tested locally, and not yet in production.** Supabase's free tier allows two active projects per user, and both are taken by other live products. Pausing one is Brandon's call, not mine, so production runs with no database. The steps that finish it are in [Finishing the database](#finishing-the-database).
+- **Without a database, nothing pretends.** The game, the career and local saves all work. The weekly event plays, and `/api/verify` still checks the round and returns the verified score. Posting to the board, making a player key and cloud saves answer 503 and say there's no database.
+- **An account is a player key, not an email.** A key is `mgk_` and 24 random bytes. The browser keeps it, and the server stores only its SHA-256, so a leaked table signs nobody in. The account holds only a name on the board, the cards posted under it and career backups, so an email address would be personal data held for nothing. There's no paid auth service and no password to reset. To play on another device, you copy the key across. Lose it and the account is gone, which the account page says before you make one.
+- **Board names** are 1 to 32 letters, numbers, spaces, apostrophes, dots and hyphens. A real professional's name is refused, by the same blocklist the generated field is checked against (the sim's `blocked` command).
+- **One card per week, and one card per round.** The first verified round you post is the one that counts, as in a medal competition, so nobody can grind for a lucky round. The fingerprint is the hash of the sim's final state, and it's unique per week, so the same swings can't be posted again under a second name.
+- **Posting checks the round again.** `POST /api/leaderboard` re-simulates the trace rather than trusting an earlier `/api/verify` answer. It also needs the card and fingerprint the browser worked out, so every posted score is a browser-against-server determinism check.
+- **Swing traces are kept only as long as ranked play needs them:** until a week after the board closes, long enough to re-check a disputed score. Expired traces are deleted before every post and by a daily job (`vercel.json`, `/api/cron/purge`, which answers only to `CRON_SECRET`). You can delete your traces at any time, and your scores stay, because they were verified when you posted them. Deleting the account deletes everything under it.
+- **Row level security is on for every table, with no policies.** Only the server, connected as the owner, reaches the data. Supabase's public keys reach nothing, and nothing in the browser talks to the database directly.
+- **Migrations are files** in `supabase/migrations`. `npm run db:migrate` applies them to local Postgres, and `supabase db push` applies them to Supabase.
+- **The server re-simulates in Node, with the same wasm file the browser runs,** not a native Rust build. One artefact means the server can't drift from the browser, and the native-against-wasm test proves the two builds agree anyway. Vercel's Node runtime runs wasm with no extra toolchain.
+
 ### Rulesets (open question): 2028 by default, 2026 as "classic"
 
 Both ship. All eligibility lives in versioned ruleset files written in Magnus's own words. Offering the 2026 rules costs one data file, and it lets players who know today's system play it.
@@ -328,12 +346,38 @@ Generated players never reproduce a real professional's name. The field generato
   - **Input to launch**, from the impact sample to the first rendered frame of the flight: 39–52 ms with headless Chrome capped at 30 fps (target: under 50 ms).
 
 - **Courses:** Gannet Head (links), Ling Common (heathland) and Caliche Wash (desert) each have 18 holes. A bot plays every hole of every course from both tees in `npm run test:courses`.
-- **Weekly events:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`). `/api/leaderboard` refuses with a 503 until a database exists.
+- **Weekly events:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`).
+- **Accounts, the board and cloud saves** work against local Postgres, through the real route handlers, in `tests/db.test.ts`. Production has no database yet, so those routes answer 503 there.
 - **Career:** `/career` covers a new career (2028 or classic rules), a schedule whose closed events give their reasons, week-by-week play, results with leaderboards, the world amateur ranking and rivals, a team, money and fatigue, the college offer and the endings. Saves are in IndexedDB. Event rounds play on the course in `/play?career=…`.
   - The tests sim a full season in under a second.
   - The screens are render-checked at 1440 and 390.
 
 **In progress:** an end-to-end check of a career round on the course, the privacy page with trace deletion, accounts and cloud saves against local Postgres, and the full verification. Cuts are listed below as they're made.
+
+## Finishing the database
+
+Production needs one Supabase project. These steps finish it once a free-tier slot is free (`supabase projects list` shows fewer than two `ACTIVE_HEALTHY` projects):
+
+```bash
+supabase orgs list -o json                                   # the org id
+PW=$(openssl rand -base64 24 | tr -d '/+=')
+security add-generic-password -a magnus -s "Magnus Supabase DB" -w "$PW"   # the password lives in the keychain only
+supabase projects create magnus --org-id <org> --db-password "$PW" --region us-west-1 -o json
+supabase projects list -o json                               # wait until the new ref is ACTIVE_HEALTHY
+supabase link --project-ref <ref> -p "$PW"
+supabase db push                                             # applies supabase/migrations
+
+# The transaction pooler's address comes from the API; never build it by hand.
+TOK=$(security find-generic-password -s "Supabase CLI" -w)
+curl -s -H "Authorization: Bearer $TOK" https://api.supabase.com/v1/projects/<ref>/config/database/pooler
+# Put the password into the 6543 connection string it returns, then:
+printf '%s' "postgresql://postgres.<ref>:$PW@<pooler-host>:6543/postgres" | vercel env add DATABASE_URL production --force
+
+git commit --allow-empty -m "Connect the production database" && git push   # a push is the deploy
+curl -s https://magnus-golf.vercel.app/api/leaderboard          # {"ok":true,"week":…,"entries":[]}
+```
+
+Then run Supabase's security advisor. The only finding should be the informational "RLS enabled, no policy" on each table, which is the design: only the server reaches them. `CRON_SECRET` is already set in production.
 
 ## Cuts so far
 
