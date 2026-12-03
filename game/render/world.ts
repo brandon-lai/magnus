@@ -15,6 +15,7 @@ import { Terrain } from "./terrain"
 import { Trees } from "./trees"
 import { Water } from "./water"
 import { AimGuide, BallMesh, Flag, Tracer, cup, teeMarkers } from "./props"
+import { Golfer } from "./golfer"
 
 export type Backend = "webgpu" | "webgl2"
 
@@ -25,6 +26,7 @@ export type HoleLoad =
 
 export type CamMode = "address" | "first" | "flight" | "follow" | "landing" | "green" | "putt" | "lie" | "walk" | "overview"
 
+const DEG = Math.PI / 180
 const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 
 /** Turbidity of the air by course style: sea haze on links, clear desert air. */
@@ -43,6 +45,7 @@ export class World {
   readonly aim = new AimGuide()
   readonly flag = new Flag()
   readonly cup = cup()
+  readonly golfer = new Golfer()
   backend: Backend = "webgpu"
   terrain: Terrain | null = null
   trees: Trees | null = null
@@ -102,7 +105,7 @@ export class World {
     sc.bottom = -70
     sc.near = 1
     sc.far = 900
-    this.scene.add(this.ball.mesh, this.ball.shadow, this.tracer.group, this.aim.group, this.flag.group, this.cup)
+    this.scene.add(this.ball.mesh, this.ball.shadow, this.tracer.group, this.aim.group, this.flag.group, this.cup, this.golfer.group)
     this.aim.group.visible = false
   }
 
@@ -190,9 +193,14 @@ export class World {
 
   // --- camera rig -------------------------------------------------------------------------
 
-  /** Address view: behind the ball down the aim line. */
+  /**
+   * Address view, as a broadcast frames it: down the line from behind the ball, a little
+   * toward the golfer (who stands on the left of the line for a right-hander), with the
+   * ball low in the frame so the golfer, the ball and the shot ahead are all in view.
+   */
   address(ball: V3, aim: number, target: THREE.Vector3 | null, putt: boolean, first = false) {
     const f = new THREE.Vector3(Math.cos(aim), 0, Math.sin(aim))
+    const r = new THREE.Vector3(-f.z, 0, f.x)
     const b = new THREE.Vector3(ball[0], ball[1], ball[2])
     if (first) {
       this.mode = "first"
@@ -200,21 +208,30 @@ export class World {
       this.wantLook.copy(b).addScaledVector(f, 40)
       this.wantLook.y = this.ground(this.wantLook.x, this.wantLook.z) + 1
       this.fovWant = 55
-    } else if (putt) {
-      this.mode = "putt"
-      const d = target ? Math.min(40, Math.max(2, target.distanceTo(b))) : 8
-      this.wantPos.copy(b).addScaledVector(f, -2.4 - d * 0.04).add(new THREE.Vector3(0, 0.95 + d * 0.025, 0))
-      this.wantLook.copy(target ?? b.clone().addScaledVector(f, 6))
-      this.fovWant = 42
-    } else {
-      this.mode = "address"
-      this.wantPos.copy(b).addScaledVector(f, -3.6).add(new THREE.Vector3(0, 1.75, 0))
-      const ahead = target ? Math.min(target.distanceTo(b) * 0.7, 160) : 120
-      this.wantLook.copy(b).addScaledVector(f, ahead)
-      this.wantLook.y = this.ground(this.wantLook.x, this.wantLook.z) + ahead * 0.02
-      this.fovWant = 48
+      this.keepAboveGround(this.wantPos, 0.4)
+      return
     }
+    // A phone held upright gets a taller lens from a step further back.
+    const portrait = this.camera.aspect < 0.8
+    const d = target ? Math.min(40, Math.max(2, target.distanceTo(b))) : 8
+    this.mode = putt ? "putt" : "address"
+    // On the green the camera stands far enough back to hold the whole golfer and the line.
+    const back = putt ? 4 + d * 0.05 + (portrait ? 1.2 : 0) : portrait ? 5.6 : 5
+    const up = putt ? 1.35 + d * 0.03 : 1.5
+    const side = putt ? (portrait ? 0.3 : 0.2) : 0.25
+    this.fovWant = putt ? (portrait ? 50 : 38) : portrait ? 62 : 48
+    this.wantPos.copy(b).addScaledVector(f, -back).addScaledVector(r, -side).add(new THREE.Vector3(0, up, 0))
     this.keepAboveGround(this.wantPos, 0.4)
+    // Look down the line (at the hole on the green), pitched so the ball sits about 72% of
+    // the way down the frame whatever the ground does.
+    const toward = putt && target ? target.clone() : b.clone().addScaledVector(f, 200)
+    const h = toward.sub(this.wantPos).setY(0)
+    if (h.lengthSq() < 1e-6) h.copy(f)
+    h.normalize()
+    const drop = Math.atan2(this.wantPos.y - b.y, Math.hypot(b.x - this.wantPos.x, b.z - this.wantPos.z))
+    const pitch = drop - Math.atan(0.44 * Math.tan((this.fovWant * DEG) / 2))
+    this.wantLook.copy(this.wantPos).addScaledVector(h, Math.cos(pitch) * 100)
+    this.wantLook.y -= Math.sin(pitch) * 100
   }
 
   /** Close on the ball to read the lie. */
@@ -418,8 +435,23 @@ export class World {
       this.camera.fov = f
       this.camera.updateProjectionMatrix()
     }
-    // Shadows follow what the camera is looking at.
+    // The golfer, wherever the camera isn't standing in his place.
+    this.golfer.visible = this.mode !== "first" && this.mode !== "lie"
+    this.golfer.update(dt)
+    // Shadows follow what the camera is looking at, keeping the golfer inside the map while
+    // the camera is behind him.
     const focus = this.camLook.clone().lerp(this.camPos, 0.35)
+    if (this.golfer.visible && (this.mode === "address" || this.mode === "putt" || this.mode === "flight")) {
+      const g = this.golfer.group.position
+      const dx = focus.x - g.x
+      const dz = focus.z - g.z
+      const dd = Math.hypot(dx, dz)
+      if (dd > 40) {
+        focus.x = g.x + (dx / dd) * 40
+        focus.z = g.z + (dz / dd) * 40
+        focus.y = g.y
+      }
+    }
     const sd = this.sunDir
     this.sun.target.position.copy(focus)
     this.sun.position.copy(focus).addScaledVector(sd, 400)

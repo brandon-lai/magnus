@@ -302,6 +302,7 @@ export class Game {
     world.overview(info, tee)
     world.cutNow()
     this.set({ phase: "overview", info, hole: state, pin, aim, stage: "" })
+    this.placeGolfer(standardSetup(state.par >= 4 ? "Driver" : "Iron7", this.player.left_handed))
   }
 
   setTeeTime(hours: number) {
@@ -346,6 +347,16 @@ export class Game {
     return new THREE.Vector3(x, y, z)
   }
 
+  /** Stand the golfer over the ball with a setup (the current one by default). */
+  private placeGolfer(setup: Setup = this.s.setup) {
+    const w = this.world
+    const hs = this.s.hole
+    const t = w?.terrain
+    if (!w || !hs || !t) return
+    const [x, y, z] = this.v3(hs.ball.p)
+    w.golfer.address(new THREE.Vector3(x, y, z), this.s.aim, setup, (a, b) => t.heightAt(a, b))
+  }
+
   /** Walk (or cut) to the ball and set up over it. */
   async toAddress(walk: boolean) {
     const sim = this.sim
@@ -373,6 +384,7 @@ export class Game {
     else club = prev === "Putter" || prev === "Driver" ? "Iron7" : prev
     const setup = standardSetup(club, this.player.left_handed)
     this.set({ phase: "address", setup, aim, caddie, fault: null, lieView: false, live: [], swinging: false })
+    this.placeGolfer()
     this.frame(walk)
     this.input!.enabled = true
   }
@@ -410,6 +422,7 @@ export class Game {
     if (this.s.phase !== "address") return
     const wasPutter = this.s.setup.club === "Putter"
     this.set({ setup: { ...this.s.setup, club } })
+    this.placeGolfer()
     if (wasPutter !== (club === "Putter")) this.frame(false)
     else this.updateGuide()
   }
@@ -423,6 +436,7 @@ export class Game {
   nudgeAim(deg: number) {
     if (this.s.phase !== "address") return
     this.set({ aim: this.s.aim + deg * DEG })
+    this.placeGolfer()
     this.frame(false)
   }
 
@@ -430,12 +444,14 @@ export class Game {
     if (this.s.phase !== "address") return
     const [lo, hi] = SETUP_LIMITS[key]
     this.set({ setup: { ...this.s.setup, [key]: clamp(Math.round(value * 100) / 100, lo, hi) } })
+    this.placeGolfer()
     if (key === "face_deg") this.updateGuide()
   }
 
   resetSetup() {
     if (this.s.phase !== "address") return
     this.set({ setup: standardSetup(this.s.setup.club, this.s.setup.left_handed) })
+    this.placeGolfer()
     this.updateGuide()
   }
 
@@ -468,12 +484,14 @@ export class Game {
 
   private onSwingStart(device: Device) {
     this.liveBuf = []
+    this.world?.golfer.start()
     this.set({ swinging: true, liveDevice: device, fault: null })
   }
 
   private onLive(s: Sample[], device: Device) {
     this.liveBuf = s
     this.liveDirty = true
+    this.world?.golfer.live(s)
     if (device !== this.s.liveDevice) this.set({ liveDevice: device })
   }
 
@@ -488,8 +506,11 @@ export class Game {
           cmd: "practice", setup: this.s.setup, trace: d.trace, player: this.player, lie: hs.ball.lie,
         })
         const ps: PracticeSwing = { analysis: r.analysis, delivered: r.delivered ?? null, trace: d.trace }
+        if (r.delivered) this.world?.golfer.deliver(r.delivered.delivery.path_deg, r.delivered.delivery.face_deg, this.s.setup)
+        this.world?.golfer.practiced()
         this.set({ practiceSwings: [ps, ...this.s.practiceSwings].slice(0, 5), fault: r.analysis.fault ? FAULT[r.analysis.fault] : null })
       } catch (e) {
+        this.world?.golfer.cancel()
         this.set({ fault: e instanceof Error ? e.message : String(e) })
       }
       return
@@ -501,16 +522,21 @@ export class Game {
     try {
       r = await sim.call<{ prepared: Prepared; fault?: SwingFault | null }>({ cmd: "shot_begin", input })
     } catch (e) {
+      this.world?.golfer.cancel()
       this.set({ fault: e instanceof Error ? e.message : String(e) })
       this.input!.enabled = true
       return
     }
     if ("fault" in r) {
+      this.world?.golfer.cancel()
       this.set({ fault: r.fault ? FAULT[r.fault] : "That swing didn't reach the ball. Try again." })
       this.input!.enabled = true
       return
     }
     const latencyMs = performance.now() - d.impactAt
+    const dv = r.prepared.delivered?.delivery
+    if (dv) this.world?.golfer.deliver(dv.path_deg, dv.face_deg, this.s.setup)
+    else this.world?.golfer.strike()
     const marks = { seen: d.impactSeenAt, sent: d.sentAt, sim: performance.now(), work: sim.lastMs }
     this.lastTRound = tRound
     this.world!.roundT = tRound

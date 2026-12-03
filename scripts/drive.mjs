@@ -12,6 +12,9 @@
 //   load     cold load at 50 Mbps with the cache off: time and bytes to the first swing.
 //   frame    frame time (rAF intervals) and GPU time on the overview, at address and with
 //            the ball in the air, plus the worker's physics cost per frame.
+//   pose     the golfer at address, the top, halfway down, impact and the finish, for the
+//            clubs in CLUBS (default Driver,Iron7,Putter); SHOTS=dir saves each frame;
+//            GREEN=n first moves the ball onto the green n metres short of the pin.
 //
 // Input: DEVICE=mouse (Input.dispatchMouseEvent), touch (Input.dispatchTouchEvent) or
 // gamepad (navigator.getGamepads stubbed before the page loads, driven per frame).
@@ -27,7 +30,7 @@ import { join } from "node:path"
 
 const [, , baseUrl, scenario = "hole", width = "1920", height = "1080"] = process.argv
 if (!baseUrl) {
-  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame> [width] [height]")
+  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose> [width] [height]")
   process.exit(2)
 }
 const W = Number(width)
@@ -566,6 +569,44 @@ async function frame() {
   return { width: W, height: H, dpr: Number(process.env.DPR ?? 1), overview, address, flight, physics, latencies }
 }
 
+/** The golfer's key positions, with the motion clock stopped so each capture is exact. */
+async function poses() {
+  await open(`seed=${process.env.SEED ?? "7"}${process.env.Q ? "&" + process.env.Q : ""}`)
+  await enter()
+  await toAddress()
+  await sleep(2600)
+  // GREEN=n moves the ball onto the green n metres short of the pin, to frame a putt.
+  if (process.env.GREEN) {
+    await js(`(async () => { const g = window.__magnus.game; const s = g.s; const pin = s.pin; const n = ${Number(process.env.GREEN)}
+      const a = Math.atan2(pin[1] - s.hole.ball.p[1], pin[0] - s.hole.ball.p[0])
+      s.hole.ball = { p: [pin[0] - n * Math.cos(a), pin[1] - n * Math.sin(a)], lie: "Green", surface: "Green" }
+      await g.toAddress(false); return "ok" })()`)
+    await sleep(2600)
+  }
+  const clubs = (process.env.CLUBS ?? "Driver,Iron7,Putter").split(",")
+  const out = []
+  for (const club of clubs) {
+    await js(`window.__magnus.game.setClub(${JSON.stringify(club)})`)
+    await sleep(1500)
+    const putt = club === "Putter"
+    const top = putt ? 26 : 150
+    const phases = [
+      ["address", { phase: "address", theta: 0, top: 0 }],
+      ["top", { phase: "back", theta: top, top }],
+      ["down", { phase: "down", theta: top * 0.45, top }],
+      ["impact", { phase: "follow", theta: 0, top }],
+      ["finish", { phase: "follow", theta: putt ? -top : -150, top }],
+    ]
+    for (const [name, m] of phases) {
+      await js(`(() => { const g = window.__magnus.game.world.golfer; g.motion.update = () => false; g.motion.m = { path: 0, face: 0, settle: 1, ...${JSON.stringify(m)} }; g.dirty = true })()`)
+      await sleep(250)
+      await shot(`${club}-${name}`)
+    }
+    out.push(club)
+  }
+  return { clubs: out }
+}
+
 async function load() {
   await send("Network.enable")
   await send("Network.setCacheDisabled", { cacheDisabled: true })
@@ -590,6 +631,7 @@ try {
   else if (scenario === "effects") out = await effects()
   else if (scenario === "load") out = await load()
   else if (scenario === "frame") out = await frame()
+  else if (scenario === "pose") out = await poses()
   else throw new Error(`unknown scenario ${scenario}`)
   console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)
