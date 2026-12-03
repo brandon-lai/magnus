@@ -388,7 +388,7 @@ async function playHole() {
   await waitFor(`${STATE}.phase !== "overview"`, 30000)
   const log2 = []
   let n = 0
-  for (let guard = 0; guard < 40; guard++) {
+  for (let guard = 0; guard < 200; guard++) {
     const p = await waitFor(`(() => { const s = ${STATE}; return ["overview", "address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
     if (p === "round-over") break
     if (p === "overview") {
@@ -429,13 +429,31 @@ async function playHole() {
     await enter()
   }
   await sleep(2500)
+  // A weekly round is checked by the server as it ends; wait for the verdict before the capture.
+  const NOTE = `document.getElementById("over-title")?.closest("section")?.querySelector("[role=status]")?.textContent ?? ""`
+  await waitFor(`!(${NOTE}).includes("Checking")`, 60000).catch(() => {})
   await shot("04-round-over")
   if (process.env.REC) await stopRec(process.env.REC)
   const save = process.env.CAREER_PRE
     ? await js(`new Promise((ok) => { const q = indexedDB.open("magnus"); q.onsuccess = () => { const r = q.result.transaction("careers").objectStore("careers").get(new URLSearchParams(location.search).get("career")); r.onsuccess = () => ok({ played: r.result.played, week: r.result.career.week }) } })`)
     : undefined
-  const final = await js(`(() => { const s = ${STATE}; return { phase: s.phase, card: s.card, stats: s.stats, m: window.__magnus.m(), back: document.querySelector('a[href^="/career"]')?.textContent ?? null } })()`)
-  return { shots: log2, ...final, save }
+  const final = await js(`(() => { const s = ${STATE}; return { phase: s.phase, card: s.card, stats: s.stats, m: window.__magnus.m(), back: document.querySelector('a[href^="/career"], a[href^="/weekly"]')?.textContent ?? null, note: ${NOTE} } })()`)
+  // AFTER=/path opens another page in this same profile (so it sees the round just saved),
+  // captures it, and runs AFTER_JS there if given, capturing again.
+  let after
+  if (process.env.AFTER) {
+    await send("Page.navigate", { url: new URL(process.env.AFTER, baseUrl).href })
+    await waitFor(`document.readyState === "complete" && !!document.querySelector("main")`, 30000)
+    await sleep(2500)
+    await shot("05-after")
+    if (process.env.AFTER_JS) {
+      await js(process.env.AFTER_JS)
+      await sleep(3000)
+      await shot("06-after-action")
+    }
+    after = await js(`document.querySelector("main")?.innerText ?? ""`)
+  }
+  return { shots: log2, ...final, save, after }
 }
 
 async function effects() {

@@ -4,7 +4,7 @@
 
 - Live: https://magnus-golf.vercel.app (the game is at [/play](https://magnus-golf.vercel.app/play))
 - Design direction: [DESIGN.md](DESIGN.md)
-- Status: Phase 0 (one hole, the swing, ball flight, putting and the readout) is live and passes its measurable gate. Phase 1 (the career, three courses and weekly events) is being built; see [Status](#status).
+- Status: Phase 0 (one hole, the swing, ball flight, putting and the readout) is live and passes its measurable gate. Phase 1 (the career, three courses and the weekly medal) is built; production has no database yet, so the weekly board, player keys and cloud backups refuse with a message there. See [Status](#status).
 
 ## Run it
 
@@ -39,6 +39,7 @@ Everything runs without a database. With local Postgres running, `npm test` also
 - `game/`: the browser side, with the sim worker and client, swing input, conditions, the renderer (`game/render`) and the `Game` controller (`play.ts`).
 - `components/game`: the HUD (readout, strobe, setup, scorecard and menu).
 - `scripts/drive.mjs`: a CDP driver that plays the game with real input events, for verification and recordings.
+- The pages: `/` (title), `/play` (the course: free play, a career round with `?career=`, or the weekly medal with `?weekly=1`), `/career`, `/weekly`, `/account` (the player key) and `/privacy`.
 - `app/api`: the server, which runs the same `public/sim/magnus_sim.wasm` in Node (bundled through `outputFileTracingIncludes`).
   - `GET /api/weekly` returns this week's event from the server's UTC clock.
   - `POST /api/verify` takes `{trace, claimed, fingerprint}`, re-simulates every swing and returns the score the swings produce. It answers 200 when the round checks out, and 422 with reasons when the card, the shots, the week or the plausibility check fails. A round finished up to a day after the week rolls over still counts for its week.
@@ -214,18 +215,35 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
 
 Nine holes from the medal tee, from a seed for the ISO week: the same course, pins and weather for everyone. The course rotates through the three by week. Nine holes is a sitting, about 20 minutes, so a player can finish one between other things.
 
+- **`/weekly`** shows the week's setup (course, nine, pin-sheet day, wind, air, firmness, green speed and the closing time), your rounds from this browser and the board. `/play?weekly=1` plays it.
+- **Every round is checked as it ends.** The browser sends the round's trace to `/api/verify`, which replays every swing and returns the score the swings make. The round-over panel and `/weekly` show that verdict, so a player sees the server agree before posting anything.
+- **Everyone plays with Amateur help** (caddie suggestions and the green slope grid), and the help menu is locked during a weekly round. Help is information, not physics, but the Learn putt preview is a real edge on a shared board, and Tour's nothing-at-all would punish new players. Amateur is the middle, and the same for everyone.
+- **The sun follows the pin sheet.** The round is dated to that week's Thursday plus the pin-sheet day, so a Sunday-pin week plays under Sunday's sun.
+- **Play it as often as you like; you post one card.** Posting is a separate, explicit action from `/weekly`, and the first card you post for the week is the one that stands. That still lets a player choose which round to post. The true medal rule, declaring before you tee off, needs the server to register the start of a round, so it waits for the database (see [Cuts](#cuts-so-far)).
+
 ### Accounts, the weekly board and cloud saves
 
 - **The database is Postgres, built and tested locally, and not yet in production.** Supabase's free tier allows two active projects per user, and both are taken by other live products. Pausing one is Brandon's call, not mine, so production runs with no database. The steps that finish it are in [Finishing the database](#finishing-the-database).
 - **Without a database, nothing pretends.** The game, the career and local saves all work. The weekly event plays, and `/api/verify` still checks the round and returns the verified score. Posting to the board, making a player key and cloud saves answer 503 and say there's no database.
 - **An account is a player key, not an email.** A key is `mgk_` and 24 random bytes. The browser keeps it, and the server stores only its SHA-256, so a leaked table signs nobody in. The account holds only a name on the board, the cards posted under it and career backups, so an email address would be personal data held for nothing. There's no paid auth service and no password to reset. To play on another device, you copy the key across. Lose it and the account is gone, which the account page says before you make one.
 - **Board names** are 1 to 32 letters, numbers, spaces, apostrophes, dots and hyphens. A real professional's name is refused, by the same blocklist the generated field is checked against (the sim's `blocked` command).
-- **One card per week, and one card per round.** The first verified round you post is the one that counts, as in a medal competition, so nobody can grind for a lucky round. The fingerprint is the hash of the sim's final state, and it's unique per week, so the same swings can't be posted again under a second name.
+- **One card per player per week, and one name per round.** The first verified round you post for a week stands, and a second post answers 409. The fingerprint is the hash of the sim's final state, and it's unique per week, so the same swings can't be posted again under a second name.
 - **Posting checks the round again.** `POST /api/leaderboard` re-simulates the trace rather than trusting an earlier `/api/verify` answer. It also needs the card and fingerprint the browser worked out, so every posted score is a browser-against-server determinism check.
 - **Swing traces are kept only as long as ranked play needs them:** until a week after the board closes, long enough to re-check a disputed score. Expired traces are deleted before every post and by a daily job (`vercel.json`, `/api/cron/purge`, which answers only to `CRON_SECRET`). You can delete your traces at any time, and your scores stay, because they were verified when you posted them. Deleting the account deletes everything under it.
 - **Row level security is on for every table, with no policies.** Only the server, connected as the owner, reaches the data. Supabase's public keys reach nothing, and nothing in the browser talks to the database directly.
 - **Migrations are files** in `supabase/migrations`. `npm run db:migrate` applies them to local Postgres, and `supabase db push` applies them to Supabase.
 - **The server re-simulates in Node, with the same wasm file the browser runs,** not a native Rust build. One artefact means the server can't drift from the browser, and the native-against-wasm test proves the two builds agree anyway. Vercel's Node runtime runs wasm with no extra toolchain.
+
+### Privacy: swing traces are personal data
+
+A swing trace is how your hands move, so Magnus keeps as few as it can. `/privacy` says what is kept, where and for how long, and has the delete buttons.
+
+- **A trace holds** the stroke samples (time, position on the swing pad, triggers), the setup, the aim, the time into the round and the pressure, and nothing about the device beyond its kind (mouse, touch, gamepad or keyboard).
+- **In the browser:** careers hold scores and never traces. Weekly rounds keep their traces in IndexedDB until a day after their week closes, when a round can no longer be posted, and are deleted the next time you open `/weekly` or start a weekly round. Free play and practice swings stay in memory only.
+- **On the server:** checking a round stores nothing. Posting stores the card, the fingerprint and the trace, until a week after the board closes, `/privacy` deletes your traces from the server at any time, and deleting the account on `/account` deletes everything under it.
+- **Posting is the consent.** The Post button sits beside a sentence saying what posting sends and how long it's kept, and nothing is sent to be stored without that press.
+- **`/privacy` says whether this copy has a database,** read when the page is built, so production says plainly that the server keeps nothing at all yet.
+- **Career backups are manual:** Back up, Restore and Delete backup on `/career`, with a player key. Automatic sync would mean sending saves nobody asked to send, and conflict rules for two devices; a button is honest about what leaves the browser.
 
 ### Rulesets (open question): 2028 by default, 2026 as "classic"
 
@@ -346,13 +364,13 @@ Generated players never reproduce a real professional's name. The field generato
   - **Input to launch**, from the impact sample to the first rendered frame of the flight: 39–52 ms with headless Chrome capped at 30 fps (target: under 50 ms).
 
 - **Courses:** Gannet Head (links), Ling Common (heathland) and Caliche Wash (desert) each have 18 holes. A bot plays every hole of every course from both tees in `npm run test:courses`.
-- **Weekly events:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`).
-- **Accounts, the board and cloud saves** work against local Postgres, through the real route handlers, in `tests/db.test.ts`. Production has no database yet, so those routes answer 503 there.
+- **Weekly medal:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`). A full weekly nine was played in Chrome with real input; the server's replay matched the card, `/weekly` listed the round as checked, and Post showed the no-database refusal.
+- **Accounts, the board and cloud backups** work against local Postgres, through the real route handlers, in `tests/db.test.ts`. `/account`, the backups on `/career` and the delete buttons on `/privacy` call them. Production has no database yet, so those routes answer 503 there and the pages say so.
 - **Career:** `/career` covers a new career (2028 or classic rules), a schedule whose closed events give their reasons, week-by-week play, results with leaderboards, the world amateur ranking and rivals, a team, money and fatigue, the college offer and the endings. Saves are in IndexedDB. Event rounds play on the course in `/play?career=…`.
   - The tests sim a full season in under a second.
   - The screens are render-checked at 1440 and 390.
 
-**In progress:** an end-to-end check of a career round on the course, the privacy page with trace deletion, accounts and cloud saves against local Postgres, and the full verification. Cuts are listed below as they're made.
+**In progress:** the full verification (budgets, inputs, captures, a scripted season, contrast and keyboard). Cuts are listed below as they're made.
 
 ## Finishing the database
 
@@ -384,6 +402,7 @@ Then run Supabase's security advisor. The only finding should be the information
 - **Ball physics:** flagstick collisions, water skipping, getting airborne off crests while rolling, and trees while rolling.
 - **Rules:** unplayable-lie relief.
 - **Setup:** choosing a spot on the tee box.
+- **Weekly medal:** declaring a round before you tee off. It needs the server to record the start of each round, which needs the database; until then a player can choose which of the week's rounds to post, and the first post stands.
 
 ## Credits
 

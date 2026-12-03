@@ -22,7 +22,8 @@ import {
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import { ft, markOf, mph, parText, rl, scoreName, toPar, windFrom, yd } from "./format"
+import { ft, mph, parText, rl, scoreName, toPar, windFrom, yd } from "./format"
+import { ScoreMark } from "./score-mark"
 import { Readout, outcomeLine } from "./readout"
 import { Strobe } from "./strobe"
 
@@ -392,10 +393,13 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Help on screen</DropdownMenuLabel>
+          <DropdownMenuLabel>
+            Help on screen
+            {game.kind === "weekly" && <span className="block font-normal">Everyone plays the weekly medal with Amateur help.</span>}
+          </DropdownMenuLabel>
           <DropdownMenuRadioGroup value={s.difficulty} onValueChange={(v) => game.setDifficulty(v as Difficulty)}>
             {DIFFICULTY.map((d) => (
-              <DropdownMenuRadioItem key={d.v} value={d.v}>
+              <DropdownMenuRadioItem key={d.v} value={d.v} disabled={game.kind === "weekly" && d.v !== s.difficulty}>
                 <span className="grid">
                   <span>{d.label}</span>
                   <span className="text-xs text-muted-foreground">{d.hint}</span>
@@ -448,25 +452,6 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
 }
 
 // --- the card ----------------------------------------------------------------------------------
-
-function ScoreMark({ score, par }: { score: number; par: number }) {
-  const m = markOf(score, par)
-  const under = m === "eagle" || m === "birdie"
-  return (
-    <span
-      className={cn(
-        "wide nums relative inline-grid size-8 place-items-center font-bold",
-        under && "text-score-under",
-        m === "birdie" && "rounded-full ring-[1.5px] ring-current",
-        m === "eagle" && "rounded-full ring-[1.5px] ring-current outline-[1.5px] outline-offset-2 outline-current outline",
-        m === "bogey" && "rounded-xs ring-[1.5px] ring-current",
-        m === "double" && "rounded-xs ring-[1.5px] ring-current outline-[1.5px] outline-offset-2 outline-current outline",
-      )}
-    >
-      {score}
-    </span>
-  )
-}
 
 function Card({ s, carry }: { s: GameState; carry?: Carry }) {
   const c = s.card

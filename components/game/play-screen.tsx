@@ -7,12 +7,18 @@ import { Hud, NoGpu, type Carry } from "./hud"
 import * as E from "@/lib/career/engine"
 import { loadSave, writeSave } from "@/lib/career/store"
 import { courseById } from "@/lib/courses"
+import { checkRound, fetchSetup, newRound, pruneRounds, saveRound } from "@/lib/weekly/client"
+import { parText } from "./format"
 
 declare global {
   interface Window {
     __magnus?: { game: Game; state: () => ReturnType<Game["get"]>; m: () => ReturnType<Game["measurements"]> }
   }
 }
+
+const TO_CAREER = { href: "/career", label: "Your careers" }
+const TO_WEEKLY = { href: "/weekly", label: "The weekly medal" }
+const TO_HOME = { href: "/", label: "Magnus" }
 
 /** Keys that belong to a focused control, never to the game. */
 function ownedByControl(t: EventTarget | null) {
@@ -31,6 +37,7 @@ function readEnv() {
     hole: q.has("hole") ? Number(q.get("hole")) : undefined,
     course: q.get("course"),
     career: q.get("career"),
+    weekly: q.has("weekly"),
     event: q.get("event"),
     round: Number(q.get("round") ?? 1),
     forceWebGL: q.get("renderer") === "webgl2",
@@ -48,7 +55,7 @@ export default function PlayScreen() {
   const [game, setGame] = React.useState<Game | null>(null)
   const [back, setBack] = React.useState<{ href: string; label: string; note: string } | undefined>(undefined)
   const [carry, setCarry] = React.useState<Carry | undefined>(undefined)
-  const [careerErr, setCareerErr] = React.useState<string | null>(null)
+  const [bootErr, setBootErr] = React.useState<{ text: string; href: string; label: string } | null>(null)
 
   React.useEffect(() => {
     if (env.noGpu) return
@@ -63,7 +70,7 @@ export default function PlayScreen() {
         const save = await loadSave(env.career)
         const entry = save?.career.entries.find((x) => x.key === env.event)
         if (!save || !entry || entry.mode === "sim") {
-          setCareerErr("This career round isn't waiting to be played. Go back to your career and pick it from there.")
+          setBootErr({ text: "This career round isn't waiting to be played. Go back to your career and pick it from there.", ...TO_CAREER })
           return
         }
         const c = save.career
@@ -72,7 +79,7 @@ export default function PlayScreen() {
         const slot = E.calendar(c).find((s) => s.key === key)
         const course = slot && courseById(E.venue(slot))
         if (!slot || !course) {
-          setCareerErr("This event isn't on your career's calendar any more. Go back to your career and pick it from there.")
+          setBootErr({ text: "This event isn't on your career's calendar any more. Go back to your career and pick it from there.", ...TO_CAREER })
           return
         }
         const href = `/career?id=${encodeURIComponent(c.id)}`
@@ -105,6 +112,58 @@ export default function PlayScreen() {
           },
         }
       }
+      if (env.weekly) {
+        // The weekly medal: the server's setup for this ISO week, played exactly as it says, so
+        // the server can replay the swings and get the same score.
+        // Rounds from weeks that can no longer be posted are deleted here too (the privacy page says so).
+        void pruneRounds().catch(() => {})
+        const setup = await fetchSetup()
+        const course = courseById(setup.course)
+        if (!course) {
+          setBootErr({ text: "This week's course isn't in this version of Magnus. Reload the page to get the latest.", ...TO_WEEKLY })
+          return
+        }
+        const leave = { href: "/weekly", label: "Back to the weekly medal" }
+        setBack({ ...leave, note: `${setup.week}: nine holes at ${course.name}. When you finish, the server replays your swings to check the score.` })
+        // The sun follows the pin sheet's day (Thursday to Sunday of the ISO week).
+        const day = new Date(setup.opens_ms + (3 + setup.conditions.day) * 86_400_000)
+        opts = {
+          kind: "weekly",
+          course,
+          tee: setup.tee,
+          seed: setup.seed,
+          conditions: setup.conditions,
+          player: setup.player,
+          holes: setup.holes,
+          date: [day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate()],
+          onRoundOver: () => {
+            void (async () => {
+              const rt = await g?.roundTrace()
+              if (!rt) return
+              const round = newRound(setup, rt)
+              const strokes = rt.card.scores.reduce((a, b) => a + b, 0)
+              const mine = `${strokes} (${parText(strokes - rt.card.pars.reduce((a, b) => a + b, 0))})`
+              try {
+                await saveRound(round)
+              } catch (e) {
+                setBack({ ...leave, note: `You shot ${mine}, but this browser couldn't keep the round: ${e instanceof Error ? e.message : String(e)}` })
+                return
+              }
+              setBack({ ...leave, note: `You shot ${mine}. Checking it with the server…` })
+              round.check = await checkRound(round)
+              await saveRound(round).catch(() => {})
+              const c = round.check
+              const note =
+                "error" in c
+                  ? `You shot ${mine}. The server couldn't check it yet (${c.error}). Your round is kept; check it again from the weekly page.`
+                  : c.ok
+                    ? `Checked: the server replayed your swings and got ${c.total} (${parText(c.to_par)}). Post it from the weekly page.`
+                    : `The server didn't accept this round: ${c.reasons.join(" ")}`
+              setBack({ ...leave, note })
+            })()
+          },
+        }
+      }
       if (dead) return
       g = new Game(opts)
       window.__magnus = { game: g, state: () => g!.get(), m: () => g!.measurements() }
@@ -112,7 +171,7 @@ export default function PlayScreen() {
       const made = g
       id = requestAnimationFrame(() => setGame(made))
     }
-    void boot().catch((e) => setCareerErr(e instanceof Error ? e.message : String(e)))
+    void boot().catch((e) => setBootErr({ text: e instanceof Error ? e.message : String(e), ...(env.weekly ? TO_WEEKLY : env.career ? TO_CAREER : TO_HOME) }))
     return () => {
       dead = true
       cancelAnimationFrame(id)
@@ -171,12 +230,12 @@ export default function PlayScreen() {
       {/* The swing pad: the whole picture on wider screens, the lower half on phones. */}
       <div ref={pad} data-swing-pad className="absolute inset-x-0 top-0 bottom-0 touch-none max-sm:top-1/2" aria-hidden />
       {game && <Hud game={game} showStats={env.stats} back={back} carry={carry} />}
-      {careerErr && (
+      {bootErr && (
         <div className="absolute inset-0 grid place-items-center bg-background p-4">
           <div role="alert" className="plate grid max-w-md gap-3 p-4 text-sm">
-            <p>{careerErr}</p>
-            <a className="underline underline-offset-4" href="/career">
-              Your careers
+            <p>{bootErr.text}</p>
+            <a className="underline underline-offset-4" href={bootErr.href}>
+              {bootErr.label}
             </a>
           </div>
         </div>

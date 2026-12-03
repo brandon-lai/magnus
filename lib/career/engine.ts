@@ -190,7 +190,7 @@ const gauss = (...xs: number[]) => Math.sqrt(-2 * Math.log(unit(...xs, 1))) * Ma
 const strHash = (s: string) => h32(...[...s].map((ch) => ch.charCodeAt(0)))
 
 export const fmtIndex = (x: number) => (x < 0 ? `+${(-x).toFixed(1)}` : x.toFixed(1))
-export const toPar = (x: number) => (x === 0 ? "E" : x > 0 ? `+${x}` : `${x}`)
+export const toPar = (x: number) => (x === 0 ? "E" : x > 0 ? `+${x}` : `\u2212${-x}`)
 export const money = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`
 
 export function newCareer(o: { name: string; country: string; ruleset?: RulesetId; seed?: number; id?: string }): Career {

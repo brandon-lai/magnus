@@ -4,7 +4,8 @@ import * as React from "react"
 import Link from "next/link"
 import { Sim } from "@/lib/sim/wasm"
 import * as E from "@/lib/career/engine"
-import { deleteSave, listSaves, loadSave, writeSave, type Save } from "@/lib/career/store"
+import { deleteSave, listSaves, loadSave, putSave, writeSave, type Save } from "@/lib/career/store"
+import { backUp, deleteBackup, fetchBackup, getKey, listBackups, type Backup } from "@/lib/account/client"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -154,9 +155,152 @@ export function CareerApp() {
               setActive({ id: c.id, career: c, played: {}, updated: Date.now() })
             }}
           />
+          <Backups saves={saves} onRestored={refresh} />
         </>
       )}
     </main>
+  )
+}
+
+const stamp = (ms: number) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(ms)
+
+/** Career backups under your player key: back up from this browser, restore to it. */
+function Backups({ saves, onRestored }: { saves: Save[]; onRestored: () => Promise<void> }) {
+  const [key, setKey] = React.useState<string | null | undefined>(undefined)
+  const [backups, setBackups] = React.useState<Backup[] | null>(null)
+  const [note, setNote] = React.useState<string | null>(null)
+  const [busy, setBusy] = React.useState<string | null>(null)
+
+  const load = React.useCallback(async (k: string) => {
+    const a = await listBackups(k)
+    if (a.ok) setBackups(a.body.saves)
+    else setNote(a.error)
+  }, [])
+  React.useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const k = getKey()
+      setKey(k)
+      if (k) void load(k)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [load])
+
+  if (key === undefined) return null
+  const ids = [...new Set([...saves.map((s) => s.id), ...(backups ?? []).map((b) => b.id)])]
+  const run = async (id: string, work: () => Promise<string | null>) => {
+    setBusy(id)
+    setNote(null)
+    try {
+      setNote(await work())
+    } catch (e) {
+      setNote(msg(e))
+    }
+    setBusy(null)
+  }
+
+  return (
+    <section aria-labelledby="backups-title" className="grid gap-3">
+      <h2 id="backups-title" className="semiwide text-lg font-semibold">
+        Backups
+      </h2>
+      {!key ? (
+        <p className="text-sm text-muted-foreground">
+          Careers are saved in this browser only. A{" "}
+          <Link href="/account" className="underline underline-offset-4">
+            player key
+          </Link>{" "}
+          backs them up to the server, so you can carry on on another device.
+        </p>
+      ) : (
+        <>
+          {backups === null && !note && (
+            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner /> Asking the server
+            </p>
+          )}
+          {backups !== null && ids.length === 0 && <p className="text-sm text-muted-foreground">No careers here or on the server yet.</p>}
+          {backups !== null && ids.length > 0 && (
+            <ul className="grid gap-3">
+              {ids.map((id) => {
+                const local = saves.find((s) => s.id === id)
+                const remote = backups.find((b) => b.id === id)
+                const name = local?.career.name ?? remote?.name ?? "A career"
+                const current = !!local && !!remote && Date.parse(remote.updated) >= local.updated
+                return (
+                  <li key={id} className="plate flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div>
+                      <p className="font-medium">{name}</p>
+                      <p className="nums text-sm text-muted-foreground">
+                        {local ? `Here: season ${local.career.season}, week ${local.career.week}` : "Not in this browser"} ·{" "}
+                        {remote ? `backed up ${stamp(Date.parse(remote.updated))}` : "not backed up"}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {local && !current && (
+                        <Button
+                          variant="secondary"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            run(id, async () => {
+                              const a = await backUp(key, local)
+                              if (!a.ok) return a.error
+                              await load(key)
+                              return `Backed up ${name}.`
+                            })
+                          }
+                        >
+                          {busy === id && <Spinner data-icon="inline-start" />}
+                          Back up
+                        </Button>
+                      )}
+                      {remote && !current && (
+                        <Button
+                          variant="secondary"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            run(id, async () => {
+                              if (local && !window.confirm(`Replace ${name}'s career in this browser with the backup from ${stamp(Date.parse(remote.updated))}?`)) return null
+                              const a = await fetchBackup(key, id)
+                              if (!a.ok) return a.error
+                              await putSave(a.body.save)
+                              await onRestored()
+                              return `Restored ${name} to this browser.`
+                            })
+                          }
+                        >
+                          Restore here
+                        </Button>
+                      )}
+                      {remote && (
+                        <Button
+                          variant="outline"
+                          aria-label={`Delete ${name}'s backup`}
+                          disabled={busy !== null}
+                          onClick={() =>
+                            run(id, async () => {
+                              if (!window.confirm(`Delete ${name}'s backup from the server? The career in this browser stays.`)) return null
+                              const a = await deleteBackup(key, id)
+                              if (!a.ok) return a.error
+                              await load(key)
+                              return `Deleted ${name}'s backup.`
+                            })
+                          }
+                        >
+                          Delete backup
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <p role="status" className="text-sm">
+            {note}
+          </p>
+        </>
+      )}
+    </section>
   )
 }
 

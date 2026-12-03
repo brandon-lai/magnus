@@ -151,7 +151,10 @@ export class Game {
   private holeIdx = 0
 
   constructor(opts: GameOpts = {}) {
-    this.seed = (opts.seed ?? Math.floor(Math.random() * 2 ** 31)) >>> 0
+    const seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31)
+    // The weekly seed is the server's 53-bit value and has to reach the sim whole, or the
+    // round won't verify; free play and career seeds are 32-bit.
+    this.seed = opts.kind === "weekly" && Number.isSafeInteger(seed) && seed >= 0 ? seed : seed >>> 0
     this.firstHole = opts.hole ?? 1
     this.player = opts.player ?? FREE_PLAYER
     this.holesOpt = opts.holes ?? null
@@ -184,7 +187,8 @@ export class Game {
       practice: false,
       practiceSwings: [],
       fault: null,
-      difficulty: opts.difficulty ?? "amateur",
+      // The weekly medal compares players, so everyone gets the same help: Amateur.
+      difficulty: opts.kind === "weekly" ? "amateur" : (opts.difficulty ?? "amateur"),
       camStyle: "broadcast",
       firstPerson: false,
       lieView: false,
@@ -426,6 +430,7 @@ export class Game {
   }
 
   setDifficulty(d: Difficulty) {
+    if (this.kind === "weekly") return
     this.set({ difficulty: d })
     this.updateGuide()
   }
