@@ -227,7 +227,7 @@ No real tour, event, organisation, ranking, course, player or brand appears anyw
 | LPGA, Ladies European Tour | Not in v1 (women's tours are a non-goal) |
 | Trackman | Named only in this README and code comments, as the calibration source; never in the game |
 
-Generated players never reproduce a real professional's name. A blocklist of current and famous pros is checked by a test on the generator. The PRD's example player, Luke Clanton, is on it.
+Generated players never reproduce a real professional's name. The field generator (`crates/sim/src/field.rs`) pairs a given name and a family name from the same country, then redraws any pair on a blocklist of about 330 current and famous professionals. The PRD's example player, Luke Clanton, is on it. Names are compared with case, spacing and accents folded, so "Siwoo Kim" is caught as Si Woo Kim. The test proves the redraw does real work, because real names such as Michael Thompson and Seamus Power are reachable from the lists. It then checks that 40 seeds of 3,200 golfers never emit a blocked name.
 
 ## The PRD's open questions
 

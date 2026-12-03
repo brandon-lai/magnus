@@ -18,6 +18,7 @@ pub mod caddie;
 pub mod calibration;
 pub mod clubs;
 pub mod course;
+pub mod field;
 pub mod fitted;
 pub mod flight;
 pub mod ground;
