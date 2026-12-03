@@ -385,11 +385,19 @@ async function playHole() {
   await sleep(1500)
   await shot("01-overview")
   await enter()
+  await waitFor(`${STATE}.phase !== "overview"`, 30000)
   const log2 = []
   let n = 0
   for (let guard = 0; guard < 40; guard++) {
-    const p = await waitFor(`(() => { const s = ${STATE}; return ["address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
+    const p = await waitFor(`(() => { const s = ${STATE}; return ["overview", "address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
     if (p === "round-over") break
+    if (p === "overview") {
+      // The next hole of a multi-hole round opens on its overview.
+      await sleep(1000)
+      await enter()
+      await waitFor(`${STATE}.phase !== "overview"`, 30000)
+      continue
+    }
     if (p === "holed") {
       await sleep(2500)
       await shot(`holed`)
@@ -423,8 +431,11 @@ async function playHole() {
   await sleep(2500)
   await shot("04-round-over")
   if (process.env.REC) await stopRec(process.env.REC)
+  const save = process.env.CAREER_PRE
+    ? await js(`new Promise((ok) => { const q = indexedDB.open("magnus"); q.onsuccess = () => { const r = q.result.transaction("careers").objectStore("careers").get(new URLSearchParams(location.search).get("career")); r.onsuccess = () => ok({ played: r.result.played, week: r.result.career.week }) } })`)
+    : undefined
   const final = await js(`(() => { const s = ${STATE}; return { phase: s.phase, card: s.card, stats: s.stats, m: window.__magnus.m(), back: document.querySelector('a[href^="/career"]')?.textContent ?? null } })()`)
-  return { shots: log2, ...final }
+  return { shots: log2, ...final, save }
 }
 
 async function effects() {
