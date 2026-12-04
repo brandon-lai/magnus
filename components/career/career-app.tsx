@@ -404,6 +404,8 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
   const [err, setErr] = React.useState<string | null>(null)
   const [status, setStatus] = React.useState("")
   const [board, setBoard] = React.useState<E.Result | null>(null)
+  // Ties can run a board past its scroller; bring your own row into view as it opens.
+  const showMe = React.useCallback((el: HTMLTableRowElement | null) => el?.scrollIntoView({ block: "nearest" }), [])
   const c = save.career
   const field = React.useMemo(() => (sim ? fieldFor(sim, c.seed) : null), [sim, c.seed])
 
@@ -601,7 +603,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
                   </TableHeader>
                   <TableBody>
                     {board.board.map((l) => (
-                      <TableRow key={l.id} data-state={l.id === E.ME ? "selected" : undefined} className={cn(l.id === E.ME && "font-semibold")}>
+                      <TableRow key={l.id} ref={l.id === E.ME ? showMe : undefined} data-state={l.id === E.ME ? "selected" : undefined} className={cn(l.id === E.ME && "font-semibold")}>
                         <TableCell className="nums">{l.made_cut ? place(l.pos, l.tied) : "MC"}</TableCell>
                         <TableCell>{field ? nameOf(c, field, l.id) : l.id === E.ME ? c.name : "…"}</TableCell>
                         <TableCell className="nums text-right">{E.toPar(l.to_par)}</TableCell>

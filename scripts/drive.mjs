@@ -16,6 +16,9 @@
 //   pose     the golfer at address, the top, halfway down, impact and the finish, for the
 //            clubs in CLUBS (default Driver,Iron7,Putter); SHOTS=dir saves each frame;
 //            GREEN=n first moves the ball onto the green n metres short of the pin.
+//   sound    that no audio starts before the first gesture; each strike rendered offline and
+//            measured (thin rings higher and longer, fat is duller, a driver rings longer than
+//            an iron), WAV=dir writes them; then a real stroke logs its strike and landing.
 //   grass    the ball on each surface in LIES (default Rough,DeepRough,FirstCut,Fairway), at
 //            address and in the lie view; SHOTS=dir saves each.
 //   reads    the help on screen at each difficulty: Learn's aim line and path trail from the
@@ -26,6 +29,14 @@
 //   book     the yardage book at each difficulty: on the tee (both pages), before the second
 //            shot, and on the green; opened with B (or, on a phone, from the club-and-setup
 //            sheet) and closed with Escape; Space held with it open must not swing.
+//   keys     keyboard only, from the site root: Tab through every page and check each stop is
+//            reached, named and ringed; start a career and finish an event with keys alone; open
+//            each overlay from the keyboard and close it with Escape, focus going back to its
+//            trigger. With GPU=1 or GL=1 it also walks the course's HUD and swings with Space.
+//   season   a scripted amateur season through the career screens, start to end, with real
+//            clicks: enter events by PLAN (see season()), play rounds on the course with the
+//            bot (career rounds run at the event's tee time and pins), sim the rest, and
+//            report the wall time of each step. Point it at the site root, not /play.
 //
 // Input: DEVICE=mouse (Input.dispatchMouseEvent), touch (Input.dispatchTouchEvent) or
 // gamepad (navigator.getGamepads stubbed before the page loads, driven per frame).
@@ -41,7 +52,7 @@ import { join } from "node:path"
 
 const [, , baseUrl, scenario = "hole", width = "1920", height = "1080"] = process.argv
 if (!baseUrl) {
-  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose|sound|grass|reads> [width] [height]")
+  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose|sound|grass|reads|book|season|keys> [width] [height]")
   process.exit(2)
 }
 const W = Number(width)
@@ -402,6 +413,70 @@ const DEV_NAME = { mouse: "Mouse", touch: "Touch", gamepad: "Gamepad" }
 
 // --- scenarios ----------------------------------------------------------------------------------
 
+/**
+ * The scripted golfer plays from the hole's overview to the round's end, or until `holes` are
+ * holed. It picks club, aim and stroke with the sim's own bot, then makes the stroke with real
+ * input events. `tag` prefixes the captures. Each hole's wall time is kept, from leaving its
+ * overview to the ball dropping.
+ */
+async function botRound({ holes = Infinity, tag = "", seedBase = 1000 } = {}) {
+  await sleep(1500)
+  await shot(`${tag}01-overview`)
+  await enter()
+  await waitFor(`${STATE}.phase !== "overview"`, 30000)
+  const shots = []
+  const times = []
+  let t0 = Date.now()
+  let n = 0
+  let holed = 0
+  for (let guard = 0; guard < 200; guard++) {
+    const p = await waitFor(`(() => { const s = ${STATE}; return ["overview", "address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
+    if (p === "round-over") break
+    if (p === "overview") {
+      // The next hole of a multi-hole round opens on its overview.
+      await sleep(1000)
+      await enter()
+      await waitFor(`${STATE}.phase !== "overview"`, 30000)
+      t0 = Date.now()
+      continue
+    }
+    if (p === "holed") {
+      times.push({ hole: await js(`${STATE}.hole.number`), strokes: await js(`${STATE}.hole.strokes`), s: Math.round((Date.now() - t0) / 100) / 10 })
+      await sleep(2500)
+      await shot(`${tag}holed`)
+      if (++holed >= holes) break
+      await enter()
+      t0 = Date.now()
+      continue
+    }
+    await toAddress()
+    const s = await js(`(() => { const s = ${STATE}; return { aim: s.aim, ball: s.hole.ball, club: s.setup.club } })()`)
+    const bot = await js(`window.__magnus.game.sim.call({ cmd: "bot_shot", device: "${DEV_NAME[DEVICE]}", seed: ${seedBase} + ${n} })`)
+    const input = bot.input
+    await js(`window.__magnus.game.setClub(${JSON.stringify(input.setup.club)})`)
+    await js(`window.__magnus.game.resetSetup()`)
+    await js(`window.__magnus.game.nudgeAim(${((input.aim - s.aim) * 180) / Math.PI})`)
+    await sleep(900)
+    if (n === 0) await shot(`${tag}02-address`)
+    else if (process.env.ADDR) await shot(`${tag}02-address-${n}`)
+    const r = await swing(input.trace.samples)
+    n++
+    if (r.fault) {
+      log("fault", r.fault)
+      continue
+    }
+    const sh = r.shot
+    const d = sh.prepared.delivered?.delivery
+    shots.push({ club: d?.club, lie: s.ball.lie, speed_mph: d && Math.round(d.speed * 2.237), carry_yd: Math.round(sh.flight.carry_m * 1.0936), total_yd: Math.round(sh.flight.total_m * 1.0936), end: sh.outcome.end, latencyMs: Math.round(sh.latencyMs * 10) / 10 })
+    log("shot", JSON.stringify(shots.at(-1)))
+    await sleep(1200)
+    if (n === 1) await shot(`${tag}03-readout`)
+    await sleep(800)
+    await enter()
+  }
+  return { shots, times }
+}
+
 async function playHole() {
   const seed = process.env.SEED ?? "7"
   if (process.env.CAREER_PRE) {
@@ -419,56 +494,7 @@ async function playHole() {
     await waitFor(`(() => { const s = ${STATE}; return s && s.phase !== "loading" && s.phase })()`, 120000)
   } else await open(`seed=${seed}${process.env.Q ? "&" + process.env.Q : ""}`)
   if (process.env.REC) await startRec()
-  await sleep(1500)
-  await shot("01-overview")
-  await enter()
-  await waitFor(`${STATE}.phase !== "overview"`, 30000)
-  const log2 = []
-  let n = 0
-  let holed = 0
-  const HOLES = Number(process.env.HOLES ?? Infinity)
-  for (let guard = 0; guard < 200; guard++) {
-    const p = await waitFor(`(() => { const s = ${STATE}; return ["overview", "address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
-    if (p === "round-over") break
-    if (p === "overview") {
-      // The next hole of a multi-hole round opens on its overview.
-      await sleep(1000)
-      await enter()
-      await waitFor(`${STATE}.phase !== "overview"`, 30000)
-      continue
-    }
-    if (p === "holed") {
-      await sleep(2500)
-      await shot(`holed`)
-      if (++holed >= HOLES) break
-      await enter()
-      continue
-    }
-    await toAddress()
-    const s = await js(`(() => { const s = ${STATE}; return { aim: s.aim, ball: s.hole.ball, club: s.setup.club } })()`)
-    const bot = await js(`window.__magnus.game.sim.call({ cmd: "bot_shot", device: "${DEV_NAME[DEVICE]}", seed: ${1000 + n} })`)
-    const input = bot.input
-    await js(`window.__magnus.game.setClub(${JSON.stringify(input.setup.club)})`)
-    await js(`window.__magnus.game.resetSetup()`)
-    await js(`window.__magnus.game.nudgeAim(${((input.aim - s.aim) * 180) / Math.PI})`)
-    await sleep(900)
-    if (n === 0) await shot("02-address")
-    else if (process.env.ADDR) await shot(`02-address-${n}`)
-    const r = await swing(input.trace.samples)
-    n++
-    if (r.fault) {
-      log("fault", r.fault)
-      continue
-    }
-    const sh = r.shot
-    const d = sh.prepared.delivered?.delivery
-    log2.push({ club: d?.club, lie: s.ball.lie, speed_mph: d && Math.round(d.speed * 2.237), carry_yd: Math.round(sh.flight.carry_m * 1.0936), total_yd: Math.round(sh.flight.total_m * 1.0936), end: sh.outcome.end, latencyMs: Math.round(sh.latencyMs * 10) / 10 })
-    log("shot", JSON.stringify(log2.at(-1)))
-    await sleep(1200)
-    if (n === 1) await shot("03-readout")
-    await sleep(800)
-    await enter()
-  }
+  const { shots: log2, times } = await botRound({ holes: Number(process.env.HOLES ?? Infinity) })
   await sleep(2500)
   // A weekly round is checked by the server as it ends; wait for the verdict before the capture.
   const NOTE = `document.getElementById("over-title")?.closest("section")?.querySelector("[role=status]")?.textContent ?? ""`
@@ -494,7 +520,215 @@ async function playHole() {
     }
     after = await js(`document.querySelector("main")?.innerText ?? ""`)
   }
-  return { shots: log2, ...final, save, after }
+  return { shots: log2, times, ...final, save, after }
+}
+
+// --- a season through the career screens ---------------------------------------------------------
+
+/** Press an element the way a person does: scrolled into view, then a real mouse press and
+ * release at its centre. */
+async function press(expr, timeout = 30000) {
+  await waitFor(`(() => { const e = ${expr}; if (!e || e.disabled) return false; e.scrollIntoView({ block: "center" }); return true })()`, timeout)
+  await sleep(150)
+  const b = await js(`(() => { const b = (${expr}).getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } })()`)
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: b.x, y: b.y, buttons: 0 })
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: b.x, y: b.y, button: "left", buttons: 1, clickCount: 1 })
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: b.x, y: b.y, button: "left", buttons: 0, clickCount: 1 })
+}
+/** The first element matching `sel` whose text starts with `text`. */
+const withText = (sel, text) => `[...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}))`
+
+const HUB = `(() => {
+  const q = (sel, t) => [...document.querySelectorAll(sel)].find((e) => e.textContent.trim().startsWith(t))
+  const play = q("main a", "Play round")
+  const next = q("main button", "Skip to your next event")
+  const dlg = document.querySelector("[role=dialog]")
+  const end = document.getElementById("end-title")
+  if (!play && !next && !dlg && !end) return null
+  return {
+    meta: document.querySelector("main header p.nums")?.textContent ?? "",
+    owed: document.getElementById("owed-title")?.textContent ?? null,
+    play: play ? play.getAttribute("href") : null,
+    ready: !!(next && !next.disabled),
+    dialog: dlg ? (dlg.querySelector("h2")?.textContent ?? "dialog") : null,
+    end: end ? end.textContent : null,
+    status: document.querySelector("main > p[role=status]")?.textContent ?? "",
+    money: [...document.querySelectorAll("main header dt")].find((d) => d.textContent === "Money")?.nextElementSibling?.textContent ?? "",
+  }
+})()`
+
+/**
+ * A scripted amateur season, start to end, through the career screens with real clicks. PLAN
+ * says what to do with each event entered, in calendar order (comma-separated):
+ *   all1       play round 1 on the course, every hole, then sim the rest of the event;
+ *   pressure   play the pressure holes (16 to 18) of every round on the course;
+ *   pressure1  play round 1's pressure holes, then sim the rest;
+ *   sim        sim the whole event.
+ * The player enters the next open event whenever the plan has one left, then skips to it. Once
+ * the plan is spent, the rest of the season plays out.
+ */
+async function season() {
+  const PLAN = (process.env.PLAN ?? "pressure1,sim,all1,pressure,sim,sim,sim,sim").split(",")
+  const T0 = Date.now()
+  const at = () => Math.round((Date.now() - T0) / 100) / 10
+  const timeline = []
+  const mark = (what, extra = {}) => {
+    timeline.push({ s: at(), what, ...extra })
+    log(what, JSON.stringify(extra))
+  }
+  const seasonOf = (meta) => Number(/season (\d+)/i.exec(meta)?.[1] ?? 0)
+  const ready = () => waitFor(`(() => { const h = ${HUB}; return h && (h.ready || h.play || h.dialog || h.end) && h })()`, 120000)
+
+  await send("Page.navigate", { url: new URL("/career", baseUrl).href })
+  await waitFor(`!!document.getElementById("golfer-name")`, 60000)
+  await sleep(400)
+  await press(`document.getElementById("golfer-name")`)
+  await send("Input.insertText", { text: process.env.NAME ?? "Theo Lindqvist" })
+  await press(withText("main button", "Start the career"))
+  let h = await ready()
+  const startMeta = h.meta
+  mark("career started", { meta: h.meta, money: h.money })
+  await sleep(600)
+  await shot("01-calendar")
+  const openAtStart = await js(`[...document.querySelectorAll("main table tbody tr")].filter((r) => r.querySelector("button[aria-label^='Enter the ']")).length`)
+  const closedAtStart = await js(`[...document.querySelectorAll("main table tbody tr")].filter((r) => r.textContent.includes("Closed")).length`)
+
+  const kinds = new Map()
+  const tried = new Set()
+  let planned = 0
+  let rounds = 0
+  let boards = 0
+  let ended = null
+  for (let guard = 0; guard < 300; guard++) {
+    h = await ready()
+    if (h.end) {
+      ended = { exit: h.end }
+      break
+    }
+    if (h.dialog === "Next season") {
+      await shot("90-next-season")
+      mark("next season offer")
+      ended = { offer: true }
+      break
+    }
+    if (h.dialog) {
+      if (boards++ === 0) await shot("10-event-board")
+      mark("event finished", { board: h.dialog, finish: await js(`document.querySelector("[role=dialog] p")?.textContent ?? ""`) })
+      await press(withText("[role=dialog] button", "Done"))
+      await waitFor(`!document.querySelector("[role=dialog]")`, 10000)
+      continue
+    }
+    if (seasonOf(h.meta) > seasonOf(startMeta)) {
+      ended = { season: seasonOf(h.meta) }
+      break
+    }
+    if (h.play) {
+      const u = new URL(h.play, baseUrl)
+      const key = u.searchParams.get("event")
+      const round = Number(u.searchParams.get("round"))
+      const kind = kinds.get(key) ?? "pressure"
+      if (round > 1 && (kind === "all1" || kind === "pressure1")) {
+        const t = Date.now()
+        await press(withText("main button", "Sim the rest"))
+        await waitFor(`(() => { const h = ${HUB}; return h && !h.play })()`, 30000)
+        mark("sim the rest", { key, from_round: round, ms: Date.now() - t })
+        continue
+      }
+      await press(withText("main a", "Play round"))
+      await waitFor(`(() => { const s = ${STATE}; return s && s.phase !== "loading" && s.phase })()`, 120000)
+      const t = Date.now()
+      const r = await botRound({ tag: `r${++rounds}-`, seedBase: 1000 + rounds * 100 })
+      await waitFor(`[...document.querySelectorAll("[role=status]")].some((e) => e.textContent.startsWith("Saved"))`, 30000)
+      await sleep(1500)
+      await shot(`r${rounds}-round-over`)
+      const note = await js(`[...document.querySelectorAll("[role=status]")].find((e) => e.textContent.startsWith("Saved"))?.textContent`)
+      mark("round played", { key, round, kind, holes: r.times.length, strokes: r.shots.length, wall_s: Math.round((Date.now() - t) / 1000), per_hole: r.times, note })
+      await press(withText("a", "Back to your career"))
+      continue
+    }
+    if (planned < PLAN.length) {
+      // The nearest open event not yet tried.
+      const ev = await js(`(() => {
+        const b = [...document.querySelectorAll("main table tbody button[aria-label^='Enter the ']")].find((x) => !${JSON.stringify([...tried])}.includes(x.getAttribute("aria-label")))
+        return b ? { label: b.getAttribute("aria-label"), week: b.closest("tr").cells[0].textContent, cost: b.closest("tr").cells[2].textContent } : null
+      })()`)
+      if (ev) {
+        tried.add(ev.label)
+        const kind = PLAN[planned]
+        const name = ev.label.replace(/^Enter the /, "")
+        const before = await js(`(${HUB}).money`)
+        await press(`document.querySelector(${JSON.stringify(`[aria-label="${ev.label}"]`)})`)
+        const ok = await waitFor(`(() => { const t = document.querySelector(${JSON.stringify(`[aria-label="How you play the ${name}"]`)}); const h = ${HUB}; return t ? "entered" : h && h.status && h.status !== ${JSON.stringify(h.status)} ? "refused" : false })()`, 10000).catch(() => "refused")
+        if (ok !== "entered") {
+          mark("entry refused", { event: name, status: await js(`(${HUB}).status`) })
+          continue
+        }
+        planned++
+        const label = kind === "sim" ? "Sim the event" : kind === "all1" ? "Play every hole" : null
+        if (label) {
+          // By keyboard, as a keyboard player does: a mouse press on the first option can land on the
+          // list's scroll arrow when the popup lines the current choice up with the trigger.
+          const trigger = `document.querySelector(${JSON.stringify(`[aria-label="How you play the ${name}"]`)})`
+          // The pointer is still where the Enter button was, which is where the list opens; park
+          // it so hovering an option doesn't move the highlight under the keys.
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2, buttons: 0 })
+          await js(`(${trigger}).focus()`)
+          await key("ArrowDown", "ArrowDown", 40)
+          // Earlier selects leave their closed lists in the document; only the open one counts.
+          const OPTS = `[...document.querySelectorAll("[role=listbox]")].filter((l) => l.getClientRects().length && getComputedStyle(l).visibility !== "hidden").flatMap((l) => [...l.querySelectorAll("[role=option]")])`
+          await waitFor(`${OPTS}.some((e) => e.hasAttribute("data-highlighted"))`, 5000)
+          for (let i = 0; i < 6; i++) {
+            const at = await js(`(() => { const o = ${OPTS}; return { want: o.findIndex((e) => e.textContent.trim().startsWith(${JSON.stringify(label)})), now: o.findIndex((e) => e.hasAttribute("data-highlighted")) } })()`)
+            if (at.want === at.now) break
+            await (at.want < at.now ? key("ArrowUp", "ArrowUp", 38) : key("ArrowDown", "ArrowDown", 40))
+            await sleep(120)
+          }
+          await key("Enter", "Enter", 13, "\r")
+          await waitFor(`(document.querySelector(${JSON.stringify(`[aria-label="How you play the ${name}"]`)})?.textContent ?? "").startsWith(${JSON.stringify(label)})`, 10000).catch(async (e) => {
+            log("mode select failed", JSON.stringify(await js(`[...document.querySelectorAll("[role=option]")].map((o) => [o.textContent, o.hasAttribute("data-highlighted"), !!o.getClientRects().length])`)))
+            throw e
+          })
+        }
+        const href = await js(`(${HUB}).play`)
+        const evKey = href ? new URL(href, baseUrl).searchParams.get("event") : null
+        // The event's key is only in the play link; a later event's link appears in its week.
+        kinds.set(evKey ?? `pending:${name}`, kind)
+        if (!evKey) kinds.set(`name:${name}`, kind)
+        mark("entered", { event: name, week: ev.week, cost: ev.cost, kind, money_before: before, money_after: await js(`(${HUB}).money`) })
+        if (planned === 1) await shot("02-entered")
+        continue
+      }
+    }
+    // Nothing to enter: skip ahead. A plan entry's key is learned when its play link appears.
+    const before = h.meta
+    const t = Date.now()
+    await press(withText("main button", "Skip to your next event"))
+    h = await waitFor(`(() => { const h = ${HUB}; return h && (h.meta !== ${JSON.stringify(before)} || h.play || h.dialog || h.end) && h })()`, 120000)
+    mark("skipped", { from: before.replace(/^.*?season/i, "season"), to: h.meta.replace(/^.*?season/i, "season"), ms: Date.now() - t, status: h.status })
+    if (h.play) {
+      const u = new URL(h.play, baseUrl)
+      const key = u.searchParams.get("event")
+      if (!kinds.has(key)) {
+        // Match the play link to the plan entry by the owed panel's event name.
+        const owed = h.owed ?? ""
+        const hit = [...kinds.keys()].find((k) => k.startsWith("name:") && owed.startsWith(k.slice(5)))
+        kinds.set(key, hit ? kinds.get(hit) : "pressure")
+      }
+    }
+  }
+  await sleep(800)
+  await shot("91-season-end")
+  await press(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent === "News")`).catch(() => {})
+  await sleep(500)
+  await shot("92-news")
+  const news = await js(`[...document.querySelectorAll("main ol li")].slice(0, 6).map((l) => l.textContent)`).catch(() => [])
+  await press(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent === "Results")`).catch(() => {})
+  await sleep(500)
+  await shot("93-results")
+  await press(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent === "Ranking")`).catch(() => {})
+  await sleep(1500)
+  await shot("94-ranking")
+  return { wall_s: at(), start: startMeta, end: (await js(`(${HUB})`))?.meta ?? null, ended, openAtStart, closedAtStart, rounds, timeline, news }
 }
 
 async function effects() {
@@ -941,6 +1175,231 @@ async function book() {
   return out
 }
 
+// --- keyboard: every control reached and named; every overlay closes on Escape -----------------
+
+/** What the page offers the Tab key: focusable, shown, not inert, in the tab order. A radio group
+ * is one stop, at its checked radio. */
+const TABBABLE = `[...document.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]")].filter((e) =>
+  e.tabIndex >= 0 && !e.disabled && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && !e.closest("[inert],[aria-hidden=true]") &&
+  !(e.type === "radio" && !e.checked && document.querySelector('input[type=radio][name="' + e.name + '"]:checked')))`
+
+/** The focused element, its name (aria-label, aria-labelledby, its label, else its text), and
+ * whether it draws a ring. */
+const FOCUSED = `(() => {
+  const e = document.activeElement
+  if (!e || e === document.body || e.id === "__top") return { el: "body" }
+  const st = getComputedStyle(e)
+  const ring = (st.outlineStyle !== "none" && parseFloat(st.outlineWidth) > 0) || st.boxShadow !== "none"
+  const by = e.getAttribute("aria-labelledby")
+  const name = e.getAttribute("aria-label") || (by ? by.split(/\\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ") : "") || e.labels?.[0]?.textContent || e.textContent || e.title || ""
+  return { el: e.tagName.toLowerCase() + (e.id ? "#" + e.id : ""), kbd: e.dataset.kbd ?? null, role: e.getAttribute("role") || undefined,
+    name: name.trim().replace(/\\s+/g, " ").slice(0, 48), ring, inDialog: !!e.closest("[role=dialog]") }
+})()`
+const SHOWN = (sel) => `[...document.querySelectorAll(${JSON.stringify(sel)})].some((l) => l.getClientRects().length && getComputedStyle(l).visibility !== "hidden")`
+const LISTBOX = SHOWN("[role=listbox]")
+const MENU = SHOWN("[role=menu]")
+const DIALOG = SHOWN("[role=dialog]")
+
+/** Tab from the top of the page until focus leaves it. Every control must be reached, named and
+ * ringed; focus must never drop to the page while controls remain. */
+async function tabWalk(page) {
+  const want = await js(`(() => {
+    document.querySelectorAll("[data-kbd]").forEach((e) => delete e.dataset.kbd)
+    const t = ${TABBABLE}
+    t.forEach((e, i) => (e.dataset.kbd = String(i)))
+    const top = document.createElement("span")
+    top.id = "__top"
+    top.tabIndex = -1
+    document.body.prepend(top)
+    top.focus({ preventScroll: true })
+    return t.length
+  })()`)
+  const stops = []
+  for (let i = 0; i < want + 8; i++) {
+    await key("Tab", "Tab", 9)
+    await sleep(40)
+    const s = await js(FOCUSED)
+    if (s.el === "body") break
+    if (s.kbd != null && stops.some((x) => x.kbd === s.kbd)) break
+    stops.push(s)
+    if (i === 1) await shot(`kbd-${page.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`)
+  }
+  await js(`document.getElementById("__top")?.remove()`)
+  const reached = stops.map((s) => s.kbd).filter((k) => k != null)
+  const missed = await js(`[...document.querySelectorAll("[data-kbd]")].filter((e) => !${JSON.stringify(reached)}.includes(e.dataset.kbd)).map((e) => (e.getAttribute("aria-label") || e.textContent || e.tagName).trim().slice(0, 40))`)
+  const r = {
+    page,
+    controls: want,
+    stops: stops.length,
+    missed,
+    nameless: stops.filter((s) => !s.name).map((s) => s.el),
+    noRing: stops.filter((s) => !s.ring).map((s) => s.name || s.el),
+  }
+  r.ok = !missed.length && !r.nameless.length && !r.noRing.length
+  log("tab walk", JSON.stringify(r))
+  return { ...r, names: stops.map((s) => s.name) }
+}
+
+/** Open an overlay from the keyboard, Tab inside it, then press Escape: it must close and give
+ * focus back to its trigger. A dialog must also hold focus while open. */
+async function escapeCheck(name, trigger, openKeys, isOpen, { back = trigger } = {}) {
+  if (trigger) await js(`(${trigger}).focus()`)
+  for (const k of openKeys) await key(...k)
+  const opened = await waitFor(isOpen, 8000).then(() => true, () => false)
+  await sleep(350)
+  const first = await js(FOCUSED)
+  let held = null
+  if (isOpen === DIALOG) {
+    held = true
+    for (let i = 0; i < 8; i++) {
+      await key("Tab", "Tab", 9)
+      await sleep(40)
+      if (!(await js(FOCUSED)).inDialog) held = false
+    }
+  }
+  await shot(`esc-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`)
+  await key("Escape", "Escape", 27)
+  const closed = await waitFor(`!(${isOpen})`, 5000).then(() => true, () => false)
+  await sleep(300)
+  const now = await js(FOCUSED)
+  const focusBack = back ? await js(`document.activeElement === (${back})`) : now.el !== "body"
+  const r = { overlay: name, opened, focusIn: first.el !== "body" ? first.name || first.el : null, focusHeld: held, closed, focusBack, focusNow: now.name || now.el }
+  r.ok = opened && closed && focusBack && held !== false
+  log("escape", JSON.stringify(r))
+  return r
+}
+
+/** Choose an option in an open-by-keyboard select, the way a keyboard player does. */
+async function chooseByKeys(trigger, label) {
+  await js(`(${trigger}).focus()`)
+  await key("ArrowDown", "ArrowDown", 40)
+  const OPTS = `[...document.querySelectorAll("[role=listbox]")].filter((l) => l.getClientRects().length && getComputedStyle(l).visibility !== "hidden").flatMap((l) => [...l.querySelectorAll("[role=option]")])`
+  await waitFor(`${OPTS}.some((e) => e.hasAttribute("data-highlighted"))`, 5000)
+  for (let i = 0; i < 8; i++) {
+    const at = await js(`(() => { const o = ${OPTS}; return { want: o.findIndex((e) => e.textContent.trim().startsWith(${JSON.stringify(label)})), now: o.findIndex((e) => e.hasAttribute("data-highlighted")) } })()`)
+    if (at.want === at.now) break
+    await (at.want < at.now ? key("ArrowUp", "ArrowUp", 38) : key("ArrowDown", "ArrowDown", 40))
+    await sleep(120)
+  }
+  await key("Enter", "Enter", 13, "\r")
+  await waitFor(`((${trigger})?.textContent ?? "").startsWith(${JSON.stringify(label)})`, 10000)
+}
+
+/** Keyboard only: walk every page, start and run a career, and close every overlay with Escape.
+ * With a GPU (GPU=1 or GL=1) it also walks the course's HUD, opens its overlays, and swings with
+ * Space. Point it at the site root. */
+async function keys() {
+  const walks = []
+  const overlays = []
+  const go = async (path, ready) => {
+    await send("Page.navigate", { url: new URL(path, baseUrl).href })
+    await waitFor(ready, 60000)
+    await sleep(700)
+  }
+  const btn = (text, sel = "main button") => withText(sel, text)
+  const enterKey = async (expr) => {
+    await js(`(${expr}).focus()`)
+    await key("Enter", "Enter", 13, "\r")
+  }
+
+  for (const [path, ready] of [
+    ["/", `!!document.querySelector("main h1")`],
+    ["/weekly", `!!document.querySelector("main h1")`],
+    ["/account", `!!document.querySelector("main h1")`],
+    ["/privacy", `!!document.querySelector("main h1")`],
+    ["/no-such-page", `!!document.querySelector("main h1")`],
+  ]) {
+    await go(path, ready)
+    walks.push(await tabWalk(path))
+  }
+
+  // The career, start to a finished event, by keyboard alone.
+  await go("/career", `!!document.getElementById("golfer-name")`)
+  walks.push(await tabWalk("/career: new career"))
+  overlays.push(await escapeCheck("country select", `document.getElementById("golfer-country")`, [["ArrowDown", "ArrowDown", 40]], LISTBOX))
+  await js(`document.getElementById("golfer-name").focus()`)
+  await send("Input.insertText", { text: "Ada Kerr" })
+  await enterKey(btn("Start the career"))
+  await waitFor(`!!${btn("Skip to your next event")}`, 30000)
+  await sleep(600)
+  walks.push(await tabWalk("/career: hub, schedule"))
+  const tabs = await js(`[...document.querySelectorAll("[role=tab]")].map((t) => t.textContent.trim())`)
+  for (let i = 1; i < tabs.length; i++) {
+    await js(`[...document.querySelectorAll("[role=tab]")].find((t) => t.getAttribute("aria-selected") === "true").focus()`)
+    await key("ArrowRight", "ArrowRight", 39)
+    await key("Enter", "Enter", 13, "\r")
+    await waitFor(`[...document.querySelectorAll("[role=tab]")].find((t) => t.getAttribute("aria-selected") === "true")?.textContent.trim() === ${JSON.stringify(tabs[i])}`, 5000)
+    await sleep(300)
+    walks.push(await tabWalk(`/career: hub, ${tabs[i].toLowerCase()}`))
+  }
+  await js(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent.trim() === ${JSON.stringify(tabs[0])}).focus()`)
+  await key("Enter", "Enter", 13, "\r")
+  await sleep(300)
+  // Enter two events: the first to sim, so skipping to the second shows the first's board.
+  const enterBtn = `document.querySelector("main table tbody button[aria-label^='Enter the ']")`
+  const first = await js(`(${enterBtn}).getAttribute("aria-label").replace(/^Enter the /, "")`)
+  await enterKey(enterBtn)
+  const mode = `document.querySelector(${JSON.stringify(`[aria-label="How you play the ${first}"]`)})`
+  await waitFor(`!!${mode}`, 10000)
+  overlays.push(await escapeCheck("event mode select", mode, [["ArrowDown", "ArrowDown", 40]], LISTBOX))
+  await chooseByKeys(mode, "Sim the event")
+  await enterKey(enterBtn)
+  await waitFor(`document.querySelectorAll("main table tbody [aria-label^='How you play the ']").length >= 2`, 10000)
+  walks.push(await tabWalk("/career: hub, two entries"))
+  // Skipping stops on the first entry's week; playing that week out sims the event and opens its board.
+  const playOut = btn("Play out week")
+  await enterKey(btn("Skip to your next event"))
+  await waitFor(`(${playOut})?.textContent.trim() !== "Play out week 1"`, 20000)
+  await sleep(300)
+  overlays.push(await escapeCheck("event board", playOut, [["Enter", "Enter", 13, "\r"]], DIALOG))
+  await shot("kbd-after-board")
+
+  if (process.env.GPU || process.env.GL) {
+    const W_ = W
+    await go(`/play?seed=${process.env.SEED ?? "7"}`, `(() => { const s = ${STATE}; return s && s.phase === "overview" })()`)
+    walks.push(await tabWalk("/play: overview"))
+    await enter()
+    await toAddress()
+    await sleep(500)
+    walks.push(await tabWalk("/play: address"))
+    const menu = `document.querySelector("[aria-label=Menu]")`
+    overlays.push(await escapeCheck("game menu", menu, [["Enter", "Enter", 13, "\r"]], MENU))
+    // How to swing opens from the menu; when it closes, focus goes back to the menu button.
+    await js(`(${menu}).focus()`)
+    await key("Enter", "Enter", 13, "\r")
+    await waitFor(MENU, 5000)
+    await sleep(200)
+    for (let i = 0; i < 10; i++) {
+      if (await js(`(document.activeElement?.textContent ?? "").trim().startsWith("How to swing")`)) break
+      await key("ArrowDown", "ArrowDown", 40)
+      await sleep(80)
+    }
+    overlays.push(await escapeCheck("how to swing", null, [["Enter", "Enter", 13, "\r"]], DIALOG, { back: menu }))
+    await js("document.activeElement && document.activeElement.blur()")
+    overlays.push(await escapeCheck("yardage book", null, [["b", "KeyB", 66, "b"]], DIALOG, { back: null }))
+    if (W_ < 640) {
+      const sheetBtn = `[...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-haspopup") === "dialog" && b.getClientRects().length && b.querySelector(".nums"))`
+      overlays.push(await escapeCheck("setup sheet", sheetBtn, [["Enter", "Enter", 13, "\r"]], DIALOG))
+    }
+    // The keyboard swing: hold Space for the backswing, release to swing.
+    await js("document.activeElement && document.activeElement.blur()")
+    const before = await js(`${STATE}.shots.length`)
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " })
+    await sleep(900)
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 })
+    await waitFor(`${STATE}.shots.length > ${before}`, 20000)
+    await waitFor(`${STATE}.phase === "result"`, 60000)
+    await sleep(800)
+    await shot("kbd-space-swing")
+    const sw = await js(`(() => { const r = ${STATE}.lastShot; const d = r.prepared.delivered?.delivery; return { device: r.trace.device, club: d?.club, clubMph: d && Math.round(d.speed * 2.237 * 10) / 10, carryYd: Math.round(r.finish.result.flight.carry_m * 1.0936), end: r.finish.outcome.end } })()`).catch((e) => ({ error: String(e) }))
+    overlays.push({ overlay: "space swing", ...sw, ok: sw.device === "Keyboard" })
+    log("space swing", JSON.stringify(sw))
+  }
+
+  const failed = [...walks, ...overlays].filter((x) => !x.ok).map((x) => x.page ?? x.overlay)
+  return { ok: !failed.length, failed, walks, overlays }
+}
+
 async function load() {
   await send("Network.enable")
   await send("Network.setCacheDisabled", { cacheDisabled: true })
@@ -970,6 +1429,8 @@ try {
   else if (scenario === "grass") out = await grassLies()
   else if (scenario === "reads") out = await reads()
   else if (scenario === "book") out = await book()
+  else if (scenario === "season") out = await season()
+  else if (scenario === "keys") out = await keys()
   else throw new Error(`unknown scenario ${scenario}`)
   console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)

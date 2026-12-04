@@ -406,7 +406,10 @@ Facts run as a sentence or sit in columns, never strung on middle dots: "3 round
 Wash, with a field of 75. Near home." One dot may join two facts in the score bug ("Par 4 ·
 385 yd"), as a broadcast caption does. Copy never uses a dash. The only en dashes are
 notation: a hazard's reach-to-carry range on the yardage book map ("236–262"), as printed
-books mark it, and an empty cell in a readout.
+books mark it, an empty cell in a readout, and the separator in a tab's title ("Privacy –
+Magnus").
+
+A missing page is "Out of bounds", the golfer's word for ground that isn't the course.
 
 ## Do's and Don'ts
 
