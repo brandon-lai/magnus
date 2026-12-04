@@ -12,6 +12,7 @@ import { groundAlbedo } from "./palette"
 import { SkyLight } from "./skydome"
 import { disposePackageLoader, loadPackage } from "./package"
 import { Terrain } from "./terrain"
+import { Grass } from "./grass"
 import { Trees } from "./trees"
 import { Water } from "./water"
 import { AimGuide, BallMesh, Flag, Tracer, cup, teeMarkers } from "./props"
@@ -48,6 +49,7 @@ export class World {
   readonly golfer = new Golfer()
   backend: Backend = "webgpu"
   terrain: Terrain | null = null
+  grass: Grass | null = null
   trees: Trees | null = null
   water: Water | null = null
   markers: THREE.Group | null = null
@@ -140,6 +142,8 @@ export class World {
     }
     this.terrain = terrain
     this.holeGroup.add(terrain.group)
+    this.grass = new Grass(terrain, course, lite)
+    this.holeGroup.add(this.grass.group)
     this.trees = new Trees(info.trees)
     this.holeGroup.add(this.trees.group)
     this.water = new Water(info.spec, this.sky, info.green_c)
@@ -254,7 +258,17 @@ export class World {
     const f = new THREE.Vector3(Math.cos(aim), 0, Math.sin(aim))
     const r = new THREE.Vector3(-f.z, 0, f.x)
     const b = new THREE.Vector3(ball[0], ball[1], ball[2])
-    this.wantPos.copy(b).addScaledVector(f, -0.55).addScaledVector(r, 0.35).add(new THREE.Vector3(0, 0.32, 0))
+    // From behind and 30° right. The longer the grass, the more steeply the camera looks down
+    // into it, the way a player standing over the ball sees how deep it sits: 24° over a tight
+    // lie, about 48° in rough, 70° in fescue. Any lower and the blades between hide the ball.
+    const gh = this.grass?.heightAt(ball[0], ball[2]) ?? 0
+    const elev = (24 + 46 * Math.sqrt(Math.min(1, gh / 0.3))) * DEG
+    const dist = 0.75 + gh * 0.6
+    const back = f.clone().multiplyScalar(-0.866).addScaledVector(r, 0.5)
+    this.wantPos
+      .copy(b)
+      .addScaledVector(back, dist * Math.cos(elev))
+      .add(new THREE.Vector3(0, dist * Math.sin(elev), 0))
     this.keepAboveGround(this.wantPos, 0.12)
     this.wantLook.copy(b).add(new THREE.Vector3(0, 0.02, 0))
     this.fovWant = 40
@@ -479,6 +493,7 @@ export class World {
     const [fx, fz] = w ? windAt(w, this.roundT, 2.2) : [0, 0]
     this.flag.update(t, fx, fz)
     this.windSpeed = Math.hypot(fx, fz)
+    this.grass?.update(this.camera, this.canvas.height, this.ball.mesh.visible ? this.ball.mesh.position : null, dt, fx, fz, w?.toward ?? 0)
     this.sky.dome.position.copy(this.camera.position)
     this.sky.dome.scale.setScalar(8000)
     this.tracer.update(this.camera, this.canvas.clientHeight || 1)
@@ -487,8 +502,10 @@ export class World {
 
   private disposeHole() {
     this.terrain?.dispose()
+    this.grass?.dispose()
     this.holeGroup.clear()
     this.terrain = null
+    this.grass = null
     this.trees = null
     this.water = null
     this.markers = null

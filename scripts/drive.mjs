@@ -15,6 +15,8 @@
 //   pose     the golfer at address, the top, halfway down, impact and the finish, for the
 //            clubs in CLUBS (default Driver,Iron7,Putter); SHOTS=dir saves each frame;
 //            GREEN=n first moves the ball onto the green n metres short of the pin.
+//   grass    the ball on each surface in LIES (default Rough,DeepRough,FirstCut,Fairway), at
+//            address and in the lie view; SHOTS=dir saves each.
 //
 // Input: DEVICE=mouse (Input.dispatchMouseEvent), touch (Input.dispatchTouchEvent) or
 // gamepad (navigator.getGamepads stubbed before the page loads, driven per frame).
@@ -30,7 +32,7 @@ import { join } from "node:path"
 
 const [, , baseUrl, scenario = "hole", width = "1920", height = "1080"] = process.argv
 if (!baseUrl) {
-  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose|sound> [width] [height]")
+  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose|sound|grass> [width] [height]")
   process.exit(2)
 }
 const W = Number(width)
@@ -396,7 +398,9 @@ async function playHole() {
     // A career round: the script builds a save on /career, then follows its "Play round" link.
     await send("Page.navigate", { url: new URL("/career", baseUrl).href })
     await sleep(3000)
-    await js(readFileSync(process.env.CAREER_PRE, "utf8")).catch(() => {})
+    // Started on a timer rather than awaited: the script ends by navigating away, and a
+    // Runtime.evaluate still awaiting its promise then may never get an answer.
+    await js(`setTimeout(() => { ${readFileSync(process.env.CAREER_PRE, "utf8")} }, 0); 0`).catch(() => {})
     await waitFor(`(() => { const s = ${STATE}; return s && s.phase !== "loading" && s.phase })()`, 120000)
     // Reopen the round with a real navigation: the save is in this profile now, and a
     // script-initiated navigation left the Enter key landing elsewhere.
@@ -678,6 +682,46 @@ async function sounds() {
   }
 }
 
+/** The turf up close: the ball on each surface in LIES, at address and in the lie view. */
+async function grassLies() {
+  await open(`seed=${process.env.SEED ?? "7"}${process.env.Q ? "&" + process.env.Q : ""}`)
+  await enter()
+  await toAddress()
+  await sleep(2600)
+  await shot("tee-address")
+  const out = {}
+  for (const want of (process.env.LIES ?? "Rough,DeepRough,FirstCut,Fairway").split(",")) {
+    // Walk out sideways from the line at a few distances until the ball and the ground 2 m
+    // around it are all the surface wanted.
+    const at = await js(`(async () => {
+      const g = window.__magnus.game, s = g.s, T = g.world.terrain, b = s.hole.ball.p, pin = s.pin
+      const a = Math.atan2(pin[1] - b[1], pin[0] - b[0]), c = Math.cos(a), n = Math.sin(a)
+      const is = (x, z) => T.surfaceAt(x, z) === ${JSON.stringify(want)}
+      // The first cut is a band a few metres wide, so it gets a smaller clear ring.
+      const r = ${want === "FirstCut" ? 0.6 : 2}
+      for (const along of [150, 120, 180, 90, 210, 60, 240, 30]) for (const side of [1, -1]) for (let o = 0; o < 70; o += 0.25) {
+        const x = b[0] + c * along - n * o * side, z = b[1] + n * along + c * o * side
+        if (is(x, z) && is(x + r, z) && is(x - r, z) && is(x, z + r) && is(x, z - r)) {
+          s.hole.ball = { p: [x, z], lie: ${JSON.stringify({ Waste: "Hardpan", Bunker: "BunkerClean" }[want] ?? want)}, surface: ${JSON.stringify(want)} }
+          await g.toAddress(false)
+          return [Math.round(x * 10) / 10, Math.round(z * 10) / 10]
+        }
+      }
+      return null })()`)
+    out[want] = at
+    if (!at) continue
+    await js(`window.__magnus.game.setClub("Iron7")`)
+    await sleep(2800)
+    out[want] = { at, stance: await js(`(() => { const c = window.__magnus.state().caddie; return c && { stance: c.stance, line: c.line } })()`) }
+    await shot(`${want}-address`)
+    await js(`window.__magnus.game.setLieView(true)`)
+    await sleep(2400)
+    await shot(`${want}-lie`)
+    await js(`window.__magnus.game.setLieView(false)`)
+  }
+  return { lies: out }
+}
+
 async function load() {
   await send("Network.enable")
   await send("Network.setCacheDisabled", { cacheDisabled: true })
@@ -704,6 +748,7 @@ try {
   else if (scenario === "frame") out = await frame()
   else if (scenario === "pose") out = await poses()
   else if (scenario === "sound") out = await sounds()
+  else if (scenario === "grass") out = await grassLies()
   else throw new Error(`unknown scenario ${scenario}`)
   console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)

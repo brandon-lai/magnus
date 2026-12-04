@@ -190,7 +190,8 @@ export function skirtMesh(plan: LevelPlan, nx: number, nz: number, H: Float32Arr
 /**
  * Per-sample surface data as three RGBA8 maps, `w` × `h` texels, sample (i, j) at texel (i, j).
  * A: base albedo (sRGB) and the share of the patch colour. B: patch albedo (sRGB) and
- * roughness. P: stripe strength, mowing width / 8 m, grass height / 0.5 m (linear). A map wider
+ * roughness. P: stripe strength, mowing width / 8 m, grass height / 0.5 m (linear), and the
+ * share of the ground that grows blades (grass.ts). A map wider
  * than the grid repeats its last column and row, so block-compressed copies can be padded to a
  * multiple of four texels without moving any sample.
  */
@@ -213,7 +214,12 @@ export function groundMaps(
     return {
       a: [...rgb(g.a), Math.round(g.mix * 255)],
       b: [...rgb(g.b), Math.round(g.roughness * 255)],
-      p: [Math.round(g.stripe * 255), Math.round((g.width / 8) * 255), Math.round(Math.min(1, g.grass / 0.5) * 255), 255],
+      p: [
+        Math.round(g.stripe * 255),
+        Math.round((g.width / 8) * 255),
+        Math.round(Math.min(1, g.grass / 0.5) * 255),
+        Math.round((g.blades ?? 1) * 255),
+      ],
     }
   })
   const A = new Uint8Array(w * h * 4)

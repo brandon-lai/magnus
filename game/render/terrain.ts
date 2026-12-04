@@ -39,6 +39,9 @@ export type Level = LevelPlan & {
   surfaces: Uint8Array
   group: THREE.Group
   maps: THREE.Texture[]
+  /** Map size in texels (see LevelParts). */
+  mapW: number
+  mapH: number
   material: THREE.MeshStandardNodeMaterial
 }
 
@@ -126,6 +129,8 @@ export class Terrain {
       surfaces: parts.surfaces,
       group,
       maps: parts.maps,
+      mapW: parts.mapW,
+      mapH: parts.mapH,
       material,
     }
     this.levels.push(level)
