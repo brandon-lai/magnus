@@ -164,3 +164,45 @@ fn verify_rejects_a_scripted_round() {
     let why = v["reasons"].to_string();
     assert!(why.contains("apart"), "{why}");
 }
+
+#[test]
+fn the_reads_answer_through_the_door() {
+    // The green read, its predicted line, Learn's path trail and a practice stroke's pace,
+    // asked the way the worker asks.
+    let spec = fixture();
+    let mut e = Engine::new();
+    call(&mut e, json!({"cmd": "load_course", "course": spec}));
+    let cond = conditions();
+    // Hole 1's day-2 pin is [-5, -2] from the green's centre at [306, 0].
+    let pin = [301.0, -2.0];
+    let ball = [292.0, 3.0];
+    let read = call(&mut e, json!({"cmd": "putt_read", "course": "fixture", "hole": 1, "conditions": cond,
+                                    "player": EVENT_PLAYER, "ball": ball, "lie": "Green", "pin": pin}));
+    assert!(read.get("error").is_none(), "{read}");
+    let d = read["distance_m"].as_f64().unwrap();
+    assert!((d - 10.296).abs() < 0.01, "{read}");
+    assert!(read["line"].as_str().unwrap().starts_with("34 feet"), "{read}");
+    let line = call(&mut e, json!({"cmd": "putt_line", "course": "fixture", "hole": 1, "conditions": cond,
+                                    "player": EVENT_PLAYER, "ball": ball, "lie": "Green", "pin": pin,
+                                    "aim": read["aim"], "club_speed": read["club_speed"]}));
+    assert_eq!(line["holed"], read["holes"], "the line rolls the read's own stroke: {line}");
+    assert!(line["points"].as_array().unwrap().len() > 10, "{line}");
+
+    let trail = call(&mut e, json!({"cmd": "trail", "course": "fixture", "hole": 1, "conditions": cond,
+                                     "player": EVENT_PLAYER, "ball": [15, 0], "lie": "Tee",
+                                     "setup": {"club": "Driver"}, "aim": 0.0}));
+    let pts = trail["points"].as_array().unwrap();
+    let land = trail["land"].as_u64().unwrap() as usize;
+    assert!(land > 0 && land < pts.len(), "{trail}");
+    assert!(pts[land][0].as_f64().unwrap() > 150.0, "a driver carries: {}", pts[land]);
+
+    let mut pace = |back: f64| {
+        let t = magnus_sim::swing::synth_trace(Device::Mouse, back, 420.0, 220.0, 0.0, 0.0, 0.6, 8.0, 0.0, 3);
+        let r = call(&mut e, json!({"cmd": "practice", "setup": {"club": "Putter"}, "trace": t,
+                                     "player": EVENT_PLAYER, "lie": "Green", "conditions": cond}));
+        r["pace_m"].as_f64().unwrap_or_else(|| panic!("{r}"))
+    };
+    let short = pace(0.25);
+    let long = pace(0.5);
+    assert!(short > 0.5 && long > short * 1.5, "a longer stroke rolls further: {short} {long}");
+}

@@ -137,6 +137,7 @@ export default function PlayScreen() {
           gallery: Math.round((GALLERY[slot.event.tier] ?? 0) * (round >= slot.event.rounds ? 1.5 : 1)),
           date: E.eventDate(c, slot.week, round),
           player: E.player(c),
+          caddie: c.team.caddie,
           holes: E.holesFor(entry.mode),
           onRoundOver: (card) => {
             const strokes = card.scores.reduce((a, b) => a + b, 0)
@@ -245,7 +246,17 @@ export default function PlayScreen() {
         case "l":
         case "L":
           if (!at) return
-          game.setLieView(!s.lieView)
+          game.setLook("lie")
+          break
+        case "c":
+        case "C":
+          if (!at) return
+          game.setLook("crouch")
+          break
+        case "w":
+        case "W":
+          if (!at) return
+          game.setLook("line")
           break
         case "f":
         case "F":

@@ -9,6 +9,8 @@
 
 use crate::caddie;
 use crate::clubs::ClubId;
+use crate::impact::impact_with;
+use crate::putt;
 use crate::course::{Course, CourseSpec, Hole, P2};
 use crate::event::{EventSpec, Entrant};
 use crate::lie::Lie;
@@ -34,7 +36,15 @@ enum Cmd {
     ShotCancel,
     RoundTrace,
     RoundEnd,
-    Practice { setup: Setup, trace: Trace, player: Player, #[serde(default)] lie: Option<Lie> },
+    /// A practice swing. With `conditions`, a practice putt also reports its pace: the level
+    /// putt that stroke would hole on today's greens.
+    Practice { setup: Setup, trace: Trace, player: Player, #[serde(default)] lie: Option<Lie>, #[serde(default)] conditions: Option<Conditions> },
+    /// The caddie's green read (putt.rs): the line and pace that hole it.
+    PuttRead { course: String, hole: u32, conditions: Conditions, player: Player, ball: P2, lie: Lie, pin: P2 },
+    /// The roll a stock stroke along `aim` at `club_speed` would take (Learn's putt preview).
+    PuttLine { course: String, hole: u32, conditions: Conditions, player: Player, ball: P2, lie: Lie, pin: P2, aim: f64, club_speed: f64, #[serde(default)] setup: Option<Setup> },
+    /// Learn's path trail (caddie.rs `trail`).
+    Trail { course: String, hole: u32, conditions: Conditions, player: Player, ball: P2, lie: Lie, setup: Setup, aim: f64 },
     Caddie { course: String, hole: u32, conditions: Conditions, player: Player, ball: P2, lie: Lie, target: P2, #[serde(default)] bag: Vec<ClubId> },
     Weekly { courses: Vec<CourseSpec>, days: i64 },
     Verify { courses: Vec<CourseSpec>, days: i64, trace: RoundTrace, #[serde(default)] claimed: Option<Vec<u32>>, #[serde(default)] fingerprint: Option<String> },
@@ -256,13 +266,34 @@ impl Engine {
                 self.run = None;
                 json!({ "ok": true })
             }
-            Cmd::Practice { setup, trace, player, lie } => {
+            Cmd::Practice { setup, trace, player, lie, conditions } => {
                 let a = analyze(&trace, player.left_handed);
                 if !a.ok() {
                     return json!({ "analysis": a, "check": check_trace(&trace) });
                 }
-                let d = deliver(&a, trace.device, &setup, &player.body, lie.unwrap_or(Lie::Fairway), &Default::default(), 0.0, 0);
-                json!({ "analysis": a, "delivered": d })
+                let lie = lie.unwrap_or(Lie::Fairway);
+                let d = deliver(&a, trace.device, &setup, &player.body, lie, &Default::default(), 0.0, 0);
+                let pace = match conditions {
+                    Some(cond) if setup.club == ClubId::Putter => {
+                        let club = player.kit.club(ClubId::Putter, player.body.driver_mph);
+                        let l = impact_with(&club, &d.delivery, &d.contact);
+                        Some(putt::pace_of(&cond, l.v, l.w))
+                    }
+                    _ => None,
+                };
+                json!({ "analysis": a, "delivered": d, "pace_m": pace })
+            }
+            Cmd::Trail { course, hole, conditions, player, ball, lie, setup, aim } => {
+                let Some(h) = self.course(&course).and_then(|c| c.hole(hole)) else { return err("no such hole") };
+                json!(caddie::trail(h, &conditions, &player, ball, lie, &setup, aim))
+            }
+            Cmd::PuttRead { course, hole, conditions, player, ball, lie, pin } => {
+                let Some(h) = self.course(&course).and_then(|c| c.hole(hole)) else { return err("no such hole") };
+                json!(putt::read(h, &conditions, &player, ball, lie, pin))
+            }
+            Cmd::PuttLine { course, hole, conditions, player, ball, lie, pin, aim, club_speed, setup } => {
+                let Some(h) = self.course(&course).and_then(|c| c.hole(hole)) else { return err("no such hole") };
+                json!(putt::line(h, &conditions, &player, ball, lie, pin, aim, club_speed, setup.as_ref()))
             }
             Cmd::Caddie { course, hole, conditions, player, ball, lie, target, bag } => {
                 let Some(h) = self.course(&course).and_then(|c| c.hole(hole)) else { return err("no such hole") };

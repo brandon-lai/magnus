@@ -4,11 +4,11 @@ import * as React from "react"
 import Link from "next/link"
 import { useSyncExternalStore } from "react"
 import {
-  ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, EyeIcon, Loader2Icon, MenuIcon, MinusIcon, PlusIcon,
-  RotateCcwIcon, SlidersHorizontalIcon, TriangleAlertIcon, WavesIcon,
+  ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, EyeIcon, FootprintsIcon, Loader2Icon, MenuIcon, MinusIcon,
+  PlusIcon, RotateCcwIcon, ScanEyeIcon, SlidersHorizontalIcon, TriangleAlertIcon, WavesIcon,
 } from "lucide-react"
 import type { Difficulty, Game, GameState, HoleMeta } from "@/game/play"
-import { SETUP_LIMITS } from "@/game/play"
+import { SETUP_LIMITS, onGreen } from "@/game/play"
 import type { ClubId, P2 } from "@/game/types"
 import { BAG, CLUB_LABEL, CLUB_SHORT, LIE_LABEL } from "@/game/types"
 import { Button } from "@/components/ui/button"
@@ -26,6 +26,7 @@ import { ft, mph, parText, rl, scoreName, toPar, windFrom, yd } from "./format"
 import { ScoreMark } from "./score-mark"
 import { Readout, outcomeLine } from "./readout"
 import { Strobe } from "./strobe"
+import { TRACE_CSS } from "@/game/layout"
 
 export function useGame(game: Game) {
   return useSyncExternalStore(game.subscribe, game.get, game.get)
@@ -148,6 +149,7 @@ function WindArrow({ s }: { s: GameState }) {
 }
 
 function ClubPicker({ s, game, className }: { s: GameState; game: Game; className?: string }) {
+  // Everyone knows their own stock carries; only a caddie adds what today's air and wind do.
   const read = s.caddie?.clubs
   return (
     <Select<ClubId>
@@ -165,7 +167,9 @@ function ClubPicker({ s, game, className }: { s: GameState; game: Game; classNam
           return (
             <SelectItem key={c} value={c}>
               <span className="min-w-28">{CLUB_LABEL[c]}</span>
-              {r && c !== "Putter" && <span className="nums text-muted-foreground">{yd(r.today_m ?? r.still_m)} yd</span>}
+              {r && c !== "Putter" && (
+                <span className="nums text-muted-foreground">{yd(s.caddieSpeaks ? r.today_m ?? r.still_m : r.still_m)} yd</span>
+              )}
             </SelectItem>
           )
         })}
@@ -178,18 +182,26 @@ function ShotFacts({ s }: { s: GameState }) {
   const hs = s.hole
   const d = toPin(s)
   if (!hs || d === null) return null
-  const green = hs.ball.surface === "Green"
-  const c = s.caddie
+  const putting = s.setup.club === "Putter" && onGreen(hs.ball)
+  const feet = hs.ball.surface === "Green" || putting
+  const c = s.caddieSpeaks ? s.caddie : null
+  const pr = s.caddieSpeaks && putting ? s.puttRead : null
   return (
     <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-sm">
       <dt className="text-muted-foreground">Lie</dt>
       <dd className="font-bold">{LIE_LABEL[hs.ball.lie]}</dd>
       <dt className="text-muted-foreground">To the pin</dt>
-      <dd className="wide nums font-bold">{green ? `${ft(d)} ft` : `${yd(d)} yd`}</dd>
-      {c && !green && s.difficulty !== "tour" && (
+      <dd className="wide nums font-bold">{feet ? `${ft(d)} ft` : `${yd(d)} yd`}</dd>
+      {c && !feet && (
         <>
           <dt className="text-muted-foreground">Plays like</dt>
           <dd className="wide nums font-bold">{yd(c.plays_like_m)} yd</dd>
+        </>
+      )}
+      {pr && (
+        <>
+          <dt className="text-muted-foreground">Plays like</dt>
+          <dd className="wide nums font-bold">{ft(pr.plays_like_m)} ft</dd>
         </>
       )}
     </dl>
@@ -296,7 +308,11 @@ function SetupControls({ s, game }: { s: GameState; game: Game }) {
 // --- the strobe plate (bottom-centre) ----------------------------------------------------------
 
 function tempoLine(a: { tempo: number; back_ms: number; down_ms: number }) {
-  return `${a.tempo.toFixed(1)} : 1 · ${(a.back_ms / 1000).toFixed(2)} s back · ${(a.down_ms / 1000).toFixed(2)} s down`
+  return `${a.tempo.toFixed(1)} : 1 · ${timesLine(a)}`
+}
+
+function timesLine(a: { back_ms: number; down_ms: number }) {
+  return `${(a.back_ms / 1000).toFixed(2)} s back · ${(a.down_ms / 1000).toFixed(2)} s down`
 }
 
 function StrobePlate({ s }: { s: GameState }) {
@@ -308,17 +324,22 @@ function StrobePlate({ s }: { s: GameState }) {
   const analysis = showLive ? null : practice ? practice.analysis : shot ? shot.prepared.analysis : null
   const face = showLive ? null : practice ? practice.delivered?.delivery.face_deg ?? null : shot?.prepared.delivered?.delivery.face_deg ?? null
   const title = s.swinging ? "Swinging" : practice ? "Practice swing" : "Your swing"
+  const timed = analysis && analysis.fault === null ? analysis : null
+  // The trace's height and the camera's framing come from one rule (game/layout.ts); the
+  // caption is always two lines so the plate's band never changes height.
   return (
-    <figure className="plate pointer-events-none grid w-44 gap-1 p-2 sm:w-52" aria-label={title}>
+    <figure className="plate pointer-events-none grid w-48 gap-1 p-2" aria-label={title}>
       <Strobe
         samples={samples}
         analysis={analysis}
         faceDeg={face}
-        className="h-40 w-full sm:h-48"
+        className="w-full"
+        style={{ height: TRACE_CSS }}
         label={analysis ? `Swing trace: ${tempoLine(analysis)}` : "Swing trace, live"}
       />
-      <figcaption className="nums text-center text-xs text-muted-foreground">
-        {analysis && analysis.fault === null ? tempoLine(analysis) : title}
+      <figcaption className="nums grid text-center text-xs">
+        <span className="font-bold">{timed ? `${timed.tempo.toFixed(1)} : 1` : title}</span>
+        <span className="text-muted-foreground">{timed ? timesLine(timed) : "\u00a0"}</span>
       </figcaption>
     </figure>
   )
@@ -344,8 +365,14 @@ function PracticeList({ s }: { s: GameState }) {
                 {ok ? (
                   <>
                     <span className="font-bold">{a.tempo.toFixed(1)} : 1</span>
-                    {p.delivered && <span className="text-muted-foreground"> · {mph(p.delivered.delivery.speed)} mph</span>}
-                    {p.delivered && <span className="text-muted-foreground"> · path {rl(p.delivered.delivery.path_deg, 0)}</span>}
+                    {p.pace_m !== null ? (
+                      <span className="text-muted-foreground"> · pace {ft(p.pace_m)} ft</span>
+                    ) : (
+                      <>
+                        {p.delivered && <span className="text-muted-foreground"> · {mph(p.delivered.delivery.speed)} mph</span>}
+                        {p.delivered && <span className="text-muted-foreground"> · path {rl(p.delivered.delivery.path_deg, 0)}</span>}
+                      </>
+                    )}
                   </>
                 ) : (
                   <span className="text-muted-foreground">Not a full swing</span>
@@ -393,6 +420,7 @@ export function HowToSwing() {
           <li><Kbd>←</Kbd> <Kbd>→</Kbd> aim (hold <Kbd>Shift</Kbd> for 5°)</li>
           <li><Kbd>[</Kbd> <Kbd>]</Kbd> change club</li>
           <li><Kbd>P</Kbd> practice swings · <Kbd>L</Kbd> look at the lie · <Kbd>F</Kbd> first person</li>
+          <li>On the green: <Kbd>C</Kbd> crouch behind the ball · <Kbd>W</Kbd> walk the line</li>
           <li><Kbd>Enter</Kbd> walk on</li>
         </ul>
       </section>
@@ -403,8 +431,8 @@ export function HowToSwing() {
 // --- the menu (top-right) --------------------------------------------------------------------
 
 const DIFFICULTY: { v: Difficulty; label: string; hint: string }[] = [
-  { v: "learn", label: "Learn", hint: "Aim line, path trail, putt preview" },
-  { v: "amateur", label: "Amateur", hint: "Caddie club and read" },
+  { v: "learn", label: "Learn", hint: "Amateur's help, plus aim line, path trail and putt preview" },
+  { v: "amateur", label: "Amateur", hint: "Caddie's club, yardages and green read; slope grid" },
   { v: "tour", label: "Tour", hint: "No help on screen" },
 ]
 
@@ -433,6 +461,7 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
           <DropdownMenuLabel>
             Help on screen
             {game.kind === "weekly" && <span className="block font-normal">Everyone plays the weekly medal with Amateur help.</span>}
+            {!game.hasCaddie && <span className="block font-normal">The caddie&apos;s help needs a caddie on your team.</span>}
           </DropdownMenuLabel>
           <DropdownMenuRadioGroup value={s.difficulty} onValueChange={(v) => game.setDifficulty(v as Difficulty)}>
             {DIFFICULTY.map((d) => (
@@ -601,10 +630,22 @@ export function Hud({
       <Toggle size="sm" variant="outline" pressed={s.practice} onPressedChange={(p) => game.setPractice(p)} disabled={!address}>
         Practice swing
       </Toggle>
-      <Toggle size="sm" variant="outline" pressed={s.lieView} onPressedChange={(p) => game.setLieView(p)} disabled={!address}>
+      <Toggle size="sm" variant="outline" pressed={s.look === "lie"} onPressedChange={() => game.setLook("lie")} disabled={!address}>
         <EyeIcon aria-hidden data-icon="inline-start" />
         Look at the lie
       </Toggle>
+      {hs && onGreen(hs.ball) && (
+        <>
+          <Toggle size="sm" variant="outline" pressed={s.look === "crouch"} onPressedChange={() => game.setLook("crouch")} disabled={!address}>
+            <ScanEyeIcon aria-hidden data-icon="inline-start" />
+            Crouch behind it
+          </Toggle>
+          <Toggle size="sm" variant="outline" pressed={s.look === "line"} onPressedChange={() => game.setLook("line")} disabled={!address}>
+            <FootprintsIcon aria-hidden data-icon="inline-start" />
+            Walk the line
+          </Toggle>
+        </>
+      )}
     </div>
   )
 
@@ -615,10 +656,10 @@ export function Hud({
         <WindArrow s={s} />
       </div>
       <ShotFacts s={s} />
-      {s.difficulty !== "tour" && s.caddie && club !== "Putter" && (
+      {s.caddieSpeaks && (club === "Putter" ? s.puttRead : s.caddie) && (
         <p className="border-t pt-2 text-sm">
           <span className="sr-only">Caddie: </span>
-          {s.caddie.line}
+          {club === "Putter" ? s.puttRead?.line : s.caddie?.line}
         </p>
       )}
       {s.practice && (
@@ -680,19 +721,33 @@ export function Hud({
         <GameMenu s={s} game={game} onHelp={() => setHelp(true)} />
       </div>
 
-      {/* faults: an empty live region until there is something to say */}
-      <div role="status" className="absolute inset-x-0 top-20 flex justify-center px-2 sm:top-24">
-        {s.fault && (
-          <p className="plate pointer-events-auto flex max-w-md items-start gap-2 p-3 text-sm">
-            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {s.fault}
-          </p>
-        )}
+      {/* faults and the walk-the-line read: empty live regions until there is something to say */}
+      <div className="absolute inset-x-0 top-20 grid px-2 sm:top-24">
+        <div role="status" className="flex justify-center">
+          {s.fault && (
+            <p className="plate pointer-events-auto mb-2 flex max-w-md items-start gap-2 p-3 text-sm">
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+              {s.fault}
+            </p>
+          )}
+        </div>
+        <div role="status" className="flex justify-center">
+          {s.look === "line" && s.lineRead && (
+            <p className="plate pointer-events-auto flex max-w-md items-start gap-2 p-3 text-sm">
+              <FootprintsIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>
+                <span className="sr-only">Walking the line: </span>
+                {s.lineRead.words.join(". ")}.
+              </span>
+            </p>
+          )}
+        </div>
       </div>
 
-      {/* bottom-left (wider screens): the shot plate */}
+      {/* bottom-left (wider screens): the shot plate, scrolling rather than running under the
+          score bug when the screen is short (a phone on its side) */}
       {address && (
-        <div className="absolute bottom-4 left-4 hidden w-80 gap-2 sm:grid">
+        <div className="absolute bottom-4 left-4 hidden max-h-[calc(100%-6.5rem)] w-80 gap-2 overflow-y-auto overscroll-contain sm:grid">
           <PracticeList s={s} />
           <section aria-label="Shot" className="plate pointer-events-auto grid gap-3 p-3">
             {shotPlate}
@@ -728,9 +783,16 @@ export function Hud({
         </CenterBottom>
       )}
 
-      {/* bottom-centre: the strobe trace */}
+      {/* bottom-centre: the strobe trace, in a corner on a short screen (game/layout.ts). Where
+          the readout opens over it (a phone, a short screen) the readout carries the tempo. */}
       {(address || s.phase === "flight" || s.phase === "result") && (
-        <div className="pointer-events-none absolute bottom-3 flex justify-center max-sm:inset-x-0 sm:right-4 sm:bottom-4 sm:left-[22rem] lg:inset-x-0">
+        <div
+          className={cn(
+            "pointer-events-none absolute bottom-3 flex justify-center max-sm:inset-x-0 sm:right-4 sm:bottom-4 sm:left-[22rem] lg:inset-x-0",
+            "[@media(max-height:559px)]:inset-x-auto [@media(max-height:559px)]:right-2 [@media(max-height:559px)]:bottom-2",
+            s.phase === "result" && "max-sm:hidden [@media(max-height:559px)]:hidden",
+          )}
+        >
           <StrobePlate s={s} />
         </div>
       )}

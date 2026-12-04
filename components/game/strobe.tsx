@@ -48,12 +48,14 @@ export function Strobe({
   analysis,
   faceDeg,
   className,
+  style,
   label,
 }: {
   samples: Sample[]
   analysis: Analysis | null
   faceDeg: number | null
   className?: string
+  style?: React.CSSProperties
   label: string
 }) {
   const pts = resample(samples)
@@ -78,6 +80,7 @@ export function Strobe({
     <svg
       viewBox={`${x0} ${y0} ${w} ${h}`}
       className={cn("block", className)}
+      style={style}
       role="img"
       aria-label={label}
       preserveAspectRatio="xMidYMid meet"

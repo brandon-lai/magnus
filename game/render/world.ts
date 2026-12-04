@@ -7,6 +7,7 @@ import type { SimClient } from "../sim/client"
 import { buildSky } from "../sky"
 import { sunPosition } from "../sun"
 import { windAt } from "../wind"
+import { ballAt } from "../layout"
 import type { Wind } from "../types"
 import { groundAlbedo } from "./palette"
 import { SkyLight } from "./skydome"
@@ -15,7 +16,8 @@ import { Terrain } from "./terrain"
 import { Grass } from "./grass"
 import { Trees } from "./trees"
 import { Water } from "./water"
-import { AimGuide, BallMesh, Flag, Tracer, cup, teeMarkers } from "./props"
+import { AimGuide, BallMesh, Flag, PuttPreview, Tracer, cup, teeMarkers } from "./props"
+import { SlopeGrid } from "./slope"
 import { Golfer } from "./golfer"
 
 export type Backend = "webgpu" | "webgl2"
@@ -25,7 +27,8 @@ export type HoleLoad =
   | { source: "package"; bytes: number; fetchMs: number; decodeMs: number }
   | { source: "device"; bakeMs: number; buildMs: number }
 
-export type CamMode = "address" | "first" | "flight" | "follow" | "landing" | "green" | "putt" | "lie" | "walk" | "overview"
+export type CamMode =
+  | "address" | "first" | "flight" | "follow" | "landing" | "green" | "putt" | "lie" | "crouch" | "line" | "walk" | "overview"
 
 const DEG = Math.PI / 180
 const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
@@ -44,6 +47,8 @@ export class World {
   readonly ball = new BallMesh()
   readonly tracer = new Tracer()
   readonly aim = new AimGuide()
+  readonly preview = new PuttPreview()
+  readonly slope = new SlopeGrid()
   readonly flag = new Flag()
   readonly cup = cup()
   readonly golfer = new Golfer()
@@ -60,6 +65,8 @@ export class World {
   windSpeed = 0
   /** Seconds on the round clock (gusts), set by the game. */
   roundT = 0
+  /** The player asked for less motion: the slope grid's dots stand still. */
+  reduced = false
   private holeGroup = new THREE.Group()
   private light: [number, number, number] = [1, 1, 1]
   private exposureTarget = 1
@@ -109,7 +116,8 @@ export class World {
     sc.bottom = -70
     sc.near = 1
     sc.far = 900
-    this.scene.add(this.ball.mesh, this.ball.shadow, this.tracer.group, this.aim.group, this.flag.group, this.cup, this.golfer.group)
+    this.scene.add(this.ball.mesh, this.ball.shadow, this.tracer.group, this.aim.group, this.preview.group, this.slope.group)
+    this.scene.add(this.flag.group, this.cup, this.golfer.group)
     this.aim.group.visible = false
   }
 
@@ -199,11 +207,6 @@ export class World {
 
   // --- camera rig -------------------------------------------------------------------------
 
-  /**
-   * Address view, as a broadcast frames it: down the line from behind the ball, a little
-   * toward the golfer (who stands on the left of the line for a right-hander), with the
-   * ball low in the frame so the golfer, the ball and the shot ahead are all in view.
-   */
   /** How far a point is from the camera, and how far to its side (-1 left to 1 right), for sound. */
   hear(p: V3) {
     const c = this.camera.position
@@ -216,6 +219,11 @@ export class World {
     return { dist, pan }
   }
 
+  /**
+   * Address view, as a broadcast frames it: down the line from behind the ball, a little
+   * toward the golfer (who stands on the left of the line for a right-hander), with the
+   * ball low in the frame so the golfer, the ball and the shot ahead are all in view.
+   */
   address(ball: V3, aim: number, target: THREE.Vector3 | null, putt: boolean, first = false) {
     const f = new THREE.Vector3(Math.cos(aim), 0, Math.sin(aim))
     const r = new THREE.Vector3(-f.z, 0, f.x)
@@ -240,14 +248,15 @@ export class World {
     this.fovWant = putt ? (portrait ? 50 : 38) : portrait ? 62 : 48
     this.wantPos.copy(b).addScaledVector(f, -back).addScaledVector(r, -side).add(new THREE.Vector3(0, up, 0))
     this.keepAboveGround(this.wantPos, 0.4)
-    // Look down the line (at the hole on the green), pitched so the ball sits about 72% of
-    // the way down the frame whatever the ground does.
+    // Look down the line (at the hole on the green), pitched so the ball sits clear above the
+    // swing-trace plate (game/layout.ts) whatever the ground does.
     const toward = putt && target ? target.clone() : b.clone().addScaledVector(f, 200)
     const h = toward.sub(this.wantPos).setY(0)
     if (h.lengthSq() < 1e-6) h.copy(f)
     h.normalize()
     const drop = Math.atan2(this.wantPos.y - b.y, Math.hypot(b.x - this.wantPos.x, b.z - this.wantPos.z))
-    const pitch = drop - Math.atan(0.44 * Math.tan((this.fovWant * DEG) / 2))
+    const below = 2 * ballAt(this.canvas.clientHeight || window.innerHeight) - 1
+    const pitch = drop - Math.atan(below * Math.tan((this.fovWant * DEG) / 2))
     this.wantLook.copy(this.wantPos).addScaledVector(h, Math.cos(pitch) * 100)
     this.wantLook.y -= Math.sin(pitch) * 100
   }
@@ -272,6 +281,61 @@ export class World {
     this.keepAboveGround(this.wantPos, 0.12)
     this.wantLook.copy(b).add(new THREE.Vector3(0, 0.02, 0))
     this.fovWant = 40
+  }
+
+  /**
+   * The crouch read: eyes a couple of feet off the turf, a pace behind the ball on the line to
+   * the hole, with the ball low in the frame and the hole above it. From down here the ground
+   * between them shows its tilt the way it does to a golfer squatting behind a putt.
+   */
+  crouch(ball: V3, hole: THREE.Vector3) {
+    this.mode = "crouch"
+    const b = new THREE.Vector3(ball[0], ball[1], ball[2])
+    const f = hole.clone().sub(b).setY(0)
+    const d = f.length()
+    if (d < 1e-3) f.set(1, 0, 0)
+    f.normalize()
+    const eye = b.clone().addScaledVector(f, -1.5)
+    eye.y = this.ground(eye.x, eye.z) + 0.6
+    this.keepAboveGround(eye, 0.3)
+    const below = (p: THREE.Vector3) => Math.atan2(eye.y - p.y, Math.hypot(p.x - eye.x, p.z - eye.z))
+    const toBall = below(b)
+    const toHole = below(hole)
+    // A longer lens on a longer putt, opened up if the ball and the hole need more room.
+    const portrait = this.camera.aspect < 0.8
+    const lens = Math.min(45, Math.max(24, 46 - d * 0.8)) + (portrait ? 12 : 0)
+    this.fovWant = Math.max(lens, ((toBall - toHole) * 1.4) / DEG)
+    const pitch = (toBall + toHole) / 2
+    this.wantPos.copy(eye)
+    this.wantLook.copy(eye).addScaledVector(f, Math.cos(pitch) * 100)
+    this.wantLook.y -= Math.sin(pitch) * 100
+  }
+
+  /**
+   * Walking the line: from the low side of the putt, level with its middle, far enough off to
+   * hold the ball and the hole in one frame, at the height of a golfer's eyes bent over.
+   */
+  walkLine(ball: V3, hole: THREE.Vector3) {
+    this.mode = "line"
+    const b = new THREE.Vector3(ball[0], ball[1], ball[2])
+    const f = hole.clone().sub(b).setY(0)
+    const d = f.length()
+    if (d < 1e-3) f.set(1, 0, 0)
+    f.normalize()
+    const r = new THREE.Vector3(-f.z, 0, f.x)
+    const mid = b.clone().lerp(hole, 0.5)
+    const low = this.ground(mid.x + r.x * 1.5, mid.z + r.z * 1.5) <= this.ground(mid.x - r.x * 1.5, mid.z - r.z * 1.5) ? 1 : -1
+    const portrait = this.camera.aspect < 0.8
+    this.fovWant = portrait ? 60 : 40
+    const halfH = Math.atan(Math.tan((this.fovWant * DEG) / 2) * this.camera.aspect)
+    const off = d / 2 / Math.tan(halfH * 0.75) + 1.5
+    this.wantPos.copy(mid).addScaledVector(r, low * off)
+    this.wantPos.y = this.ground(this.wantPos.x, this.wantPos.z) + 0.9 + off * 0.03
+    this.keepAboveGround(this.wantPos, 0.5)
+    // Look a little under the line, so it runs a tenth of the frame above the middle: clear of
+    // the shot plate at the bottom left, with the read's words above it.
+    this.wantLook.copy(mid)
+    this.wantLook.y = this.ground(mid.x, mid.z) + 0.1 - off * 0.2 * Math.tan((this.fovWant * DEG) / 2)
   }
 
   overview(info: HoleInfo, tee: P2) {
@@ -463,8 +527,8 @@ export class World {
       this.camera.fov = f
       this.camera.updateProjectionMatrix()
     }
-    // The golfer, wherever the camera isn't standing in his place.
-    this.golfer.visible = this.mode !== "first" && this.mode !== "lie"
+    // The golfer, wherever the camera isn't standing in his place (or he isn't off reading).
+    this.golfer.visible = this.mode !== "first" && this.mode !== "lie" && this.mode !== "crouch" && this.mode !== "line"
     this.golfer.update(dt)
     // Shadows follow what the camera is looking at, keeping the golfer inside the map while
     // the camera is behind him.
@@ -496,11 +560,20 @@ export class World {
     this.grass?.update(this.camera, this.canvas.height, this.ball.mesh.visible ? this.ball.mesh.position : null, dt, fx, fz, w?.toward ?? 0)
     this.sky.dome.position.copy(this.camera.position)
     this.sky.dome.scale.setScalar(8000)
-    this.tracer.update(this.camera, this.canvas.clientHeight || 1)
+    const vh = this.canvas.clientHeight || 1
+    this.tracer.update(this.camera, vh)
+    this.aim.update(this.camera, vh)
+    this.preview.update(this.camera, vh)
+    this.slope.update(now, this.reduced, this.camera, vh)
     this.renderer.render(this.scene, this.camera)
   }
 
   private disposeHole() {
+    this.slope.clear()
+    this.slope.group.visible = false
+    this.preview.clear()
+    this.preview.group.visible = false
+    this.aim.clearTrail()
     this.terrain?.dispose()
     this.grass?.dispose()
     this.holeGroup.clear()

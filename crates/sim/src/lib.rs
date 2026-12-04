@@ -27,6 +27,7 @@ pub mod impact;
 pub mod lie;
 pub mod math;
 pub mod plausible;
+pub mod putt;
 pub mod rng;
 pub mod round;
 pub mod shot;

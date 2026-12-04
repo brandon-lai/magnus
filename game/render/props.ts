@@ -1,8 +1,8 @@
 // The small things on a hole: flagstick and cloth, the cup, tee markers, the ball and its
-// contact shadow, the shot tracer, and the Learn-mode aim line and landing ring.
+// contact shadow, the shot tracer, and Learn mode's aim line, path trail and putt preview.
 
 import * as THREE from "three/webgpu"
-import { Fn, float, positionLocal, sin, uniform, uv, vec3, vec4, smoothstep, length } from "three/tsl"
+import { Fn, float, positionLocal, sin, uniform, uv, vec3, smoothstep, length } from "three/tsl"
 
 const BALL_R = 0.02135
 
@@ -117,143 +117,196 @@ export class BallMesh {
   }
 }
 
+/** A ribbon through points that always faces the camera, `px` wide on screen. */
+export class Strip {
+  readonly mesh: THREE.Mesh
+  readonly max: number
+
+  /** `overlay` draws it over everything (the tracer); otherwise the scene can hide it. */
+  constructor(max: number, color: number, order: number, opts: { overlay?: boolean; opacity?: number } = {}) {
+    this.max = max
+    const g = new THREE.BufferGeometry()
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(max * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage))
+    const idx = new Uint16Array((max - 1) * 6)
+    for (let i = 0; i < max - 1; i++) idx.set([i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3], i * 6)
+    g.setIndex(new THREE.BufferAttribute(idx, 1))
+    g.setDrawRange(0, 0)
+    const overlay = opts.overlay ?? false
+    const m = new THREE.MeshBasicNodeMaterial({
+      color, depthTest: !overlay, depthWrite: false, fog: false, side: THREE.DoubleSide, transparent: opts.opacity !== undefined,
+    })
+    if (opts.opacity !== undefined) m.opacity = opts.opacity
+    m.toneMapped = false
+    this.mesh = new THREE.Mesh(g, m)
+    this.mesh.frustumCulled = false
+    this.mesh.renderOrder = order
+  }
+
+  clear() {
+    this.mesh.geometry.setDrawRange(0, 0)
+  }
+
+  /** Rebuild the ribbon for the camera through the first `max` of `pts`. */
+  draw(pts: readonly THREE.Vector3[], camera: THREE.PerspectiveCamera, viewportH: number, px: number) {
+    const n = Math.min(pts.length, this.max)
+    const k = (2 * Math.tan((camera.fov * Math.PI) / 360)) / viewportH
+    const a = this.mesh.geometry.attributes.position as THREE.BufferAttribute
+    const arr = a.array as Float32Array
+    for (let i = 0; i < n; i++) {
+      const p = pts[i]
+      const q = pts[Math.min(n - 1, i + 1)]
+      const o = pts[Math.max(0, i - 1)]
+      TAN.subVectors(q, o)
+      if (TAN.lengthSq() < 1e-12) TAN.set(1, 0, 0)
+      TAN.normalize()
+      TO.subVectors(camera.position, p)
+      const d = TO.length()
+      SIDE.crossVectors(TAN, TO).normalize().multiplyScalar(0.5 * px * k * d)
+      arr.set([p.x - SIDE.x, p.y - SIDE.y, p.z - SIDE.z, p.x + SIDE.x, p.y + SIDE.y, p.z + SIDE.z], i * 6)
+    }
+    a.needsUpdate = true
+    this.mesh.geometry.setDrawRange(0, Math.max(0, (n - 1) * 6))
+  }
+}
+
+const TAN = new THREE.Vector3()
+const TO = new THREE.Vector3()
+const SIDE = new THREE.Vector3()
+
 /** The shot tracer: a camera-facing ribbon, red with a pale core, drawn over the scene. */
 export class Tracer {
   readonly group = new THREE.Group()
-  private readonly outer: THREE.Mesh
-  private readonly core: THREE.Mesh
-  private readonly max = 2400
+  private readonly outer = new Strip(2400, 0xf14a43, 10, { overlay: true })
+  private readonly core = new Strip(2400, 0xffc1b9, 11, { overlay: true })
   private pts: THREE.Vector3[] = []
 
   constructor() {
-    this.outer = this.ribbon(0xf14a43, 10)
-    this.core = this.ribbon(0xffc1b9, 11)
-    this.group.add(this.outer, this.core)
+    this.group.add(this.outer.mesh, this.core.mesh)
     this.group.name = "tracer"
-  }
-
-  private ribbon(color: number, order: number) {
-    const g = new THREE.BufferGeometry()
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.max * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage))
-    const idx = new Uint16Array((this.max - 1) * 6)
-    for (let i = 0; i < this.max - 1; i++) idx.set([i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3], i * 6)
-    g.setIndex(new THREE.BufferAttribute(idx, 1))
-    g.setDrawRange(0, 0)
-    const m = new THREE.MeshBasicNodeMaterial({ color, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide })
-    m.toneMapped = false
-    const mesh = new THREE.Mesh(g, m)
-    mesh.frustumCulled = false
-    mesh.renderOrder = order
-    return mesh
   }
 
   clear() {
     this.pts = []
-    this.outer.geometry.setDrawRange(0, 0)
-    this.core.geometry.setDrawRange(0, 0)
+    this.outer.clear()
+    this.core.clear()
   }
 
   push(x: number, y: number, z: number) {
     const last = this.pts[this.pts.length - 1]
     if (last && last.distanceToSquared(new THREE.Vector3(x, y, z)) < 0.04) return
-    if (this.pts.length < this.max) this.pts.push(new THREE.Vector3(x, y, z))
+    if (this.pts.length < this.outer.max) this.pts.push(new THREE.Vector3(x, y, z))
   }
 
   get count() {
     return this.pts.length
   }
 
-  /** Rebuild both ribbons for the camera: `px` wide on screen. */
+  /** Rebuild both ribbons for the camera. */
   update(camera: THREE.PerspectiveCamera, viewportH: number) {
-    const n = this.pts.length
-    const k = (2 * Math.tan((camera.fov * Math.PI) / 360)) / viewportH
-    const tan = new THREE.Vector3()
-    const to = new THREE.Vector3()
-    const side = new THREE.Vector3()
-    for (const [mesh, px] of [
-      [this.outer, 3.2],
-      [this.core, 1.2],
-    ] as const) {
-      const a = mesh.geometry.attributes.position as THREE.BufferAttribute
-      const arr = a.array as Float32Array
-      for (let i = 0; i < n; i++) {
-        const p = this.pts[i]
-        const q = this.pts[Math.min(n - 1, i + 1)]
-        const o = this.pts[Math.max(0, i - 1)]
-        tan.subVectors(q, o)
-        if (tan.lengthSq() < 1e-12) tan.set(1, 0, 0)
-        tan.normalize()
-        to.subVectors(camera.position, p)
-        const d = to.length()
-        side.crossVectors(tan, to).normalize().multiplyScalar(0.5 * px * k * d)
-        arr.set([p.x - side.x, p.y - side.y, p.z - side.z, p.x + side.x, p.y + side.y, p.z + side.z], i * 6)
-      }
-      a.needsUpdate = true
-      mesh.geometry.setDrawRange(0, Math.max(0, (n - 1) * 6))
+    this.outer.draw(this.pts, camera, viewportH, 3.2)
+    this.core.draw(this.pts, camera, viewportH, 1.2)
+  }
+}
+
+const CHALK = 0xf6f3f0
+
+/**
+ * Learn mode's aim line and path trail. The aim line runs straight along the aim on the
+ * ground; the trail is the stock swing with the current setup (the sim's `trail`), an arc
+ * through today's air that lands in a ring and runs out on the ground, so the setup's effect
+ * (an open face, the ball back) shows against the line before the swing.
+ *
+ * All three are chalk ribbons a fixed number of pixels wide. A band with a width in metres
+ * reads as a white plank at the ball and vanishes at the green; on screen a chalk line is
+ * the same stroke at every distance, like the lines a broadcast draws over the fairway.
+ */
+export class AimGuide {
+  readonly group = new THREE.Group()
+  private readonly line = new Strip(161, CHALK, 8, { opacity: 0.55 })
+  private readonly ring = new Strip(65, CHALK, 9, { opacity: 0.85 })
+  private readonly arc = new Strip(1200, CHALK, 9, { opacity: 0.85 })
+  private linePts: THREE.Vector3[] = []
+  private ringPts: THREE.Vector3[] = []
+  private pts: THREE.Vector3[] = []
+
+  constructor() {
+    this.group.add(this.line.mesh, this.ring.mesh, this.arc.mesh)
+    this.group.name = "aim-guide"
+  }
+
+  /** The aim line: straight along `aim` on the ground, from just past the ball for `len` metres. */
+  set(from: THREE.Vector3, aim: number, len: number, heightAt: (x: number, z: number) => number) {
+    const fx = Math.cos(aim)
+    const fz = Math.sin(aim)
+    const N = this.line.max - 1
+    this.linePts = []
+    for (let i = 0; i <= N; i++) {
+      const d = 1.5 + ((len - 1.5) * i) / N
+      const x = from.x + fx * d
+      const z = from.z + fz * d
+      // Clear of the turf between samples (about 2 m apart at 300 m), and of depth precision far off.
+      this.linePts.push(new THREE.Vector3(x, heightAt(x, z) + 0.03 + d * 0.0015, z))
+    }
+  }
+
+  /** The trail (points in [x, y, z]) and a ring where it first lands. */
+  trail(points: readonly [number, number, number][], land: number, from: THREE.Vector3, heightAt: (x: number, z: number) => number) {
+    this.pts = points.map((p) => new THREE.Vector3(p[0], p[1] + 0.03, p[2]))
+    const lp = points[Math.min(land, points.length - 1)]
+    this.ringPts = []
+    if (!lp) return
+    const carry = Math.hypot(lp[0] - from.x, lp[2] - from.z)
+    const R = Math.max(2, carry * 0.06)
+    const M = this.ring.max - 1
+    for (let i = 0; i <= M; i++) {
+      const a = (i / M) * Math.PI * 2
+      const x = lp[0] + Math.cos(a) * R
+      const z = lp[2] + Math.sin(a) * R
+      this.ringPts.push(new THREE.Vector3(x, heightAt(x, z) + 0.03 + carry * 0.0015, z))
+    }
+  }
+
+  clearTrail() {
+    this.pts = []
+    this.ringPts = []
+    this.arc.clear()
+    this.ring.clear()
+  }
+
+  update(camera: THREE.PerspectiveCamera, viewportH: number) {
+    if (!this.group.visible) return
+    for (const [strip, pts, px] of [[this.line, this.linePts, 1.5], [this.ring, this.ringPts, 2], [this.arc, this.pts, 2.2]] as const) {
+      if (pts.length > 1) strip.draw(pts, camera, viewportH, px)
+      else strip.clear()
     }
   }
 }
 
-/** Learn mode: a line along the aim to the plays-like carry, and a ring where it lands. */
-export class AimGuide {
+/** Learn mode's putt preview: the sim's roll for a stroke at the read's pace along the aim. */
+export class PuttPreview {
   readonly group = new THREE.Group()
-  private readonly line: THREE.Mesh
-  private readonly ring: THREE.Mesh
+  private readonly strip = new Strip(600, CHALK, 9, { opacity: 0.9 })
+  private pts: THREE.Vector3[] = []
 
   constructor() {
-    const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false })
-    mat.colorNode = vec4(0.97, 0.95, 0.92, 1).rgb
-    mat.opacityNode = float(0.7)
-    mat.toneMapped = false
-    this.line = new THREE.Mesh(new THREE.BufferGeometry(), mat)
-    this.ring = new THREE.Mesh(new THREE.BufferGeometry(), mat)
-    this.line.frustumCulled = false
-    this.ring.frustumCulled = false
-    this.group.add(this.line, this.ring)
-    this.group.name = "aim-guide"
+    this.group.add(this.strip.mesh)
+    this.group.name = "putt-preview"
+    this.group.visible = false
   }
 
-  set(from: THREE.Vector3, aim: number, carry: number, heightAt: (x: number, z: number) => number) {
-    const fx = Math.cos(aim)
-    const fz = Math.sin(aim)
-    const rx = -fz
-    const rz = fx
-    const N = 64
-    const w = 0.06 + carry * 0.0012
-    const pos: number[] = []
-    const idx: number[] = []
-    for (let i = 0; i <= N; i++) {
-      const d = 1.5 + ((carry - 1.5) * i) / N
-      const x = from.x + fx * d
-      const z = from.z + fz * d
-      const y = heightAt(x, z) + 0.06
-      pos.push(x - rx * w, y, z - rz * w, x + rx * w, y, z + rz * w)
-      if (i < N && i % 2 === 0) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3)
-    }
-    const g = new THREE.BufferGeometry()
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3))
-    g.setIndex(idx)
-    this.line.geometry.dispose()
-    this.line.geometry = g
-    const cx = from.x + fx * carry
-    const cz = from.z + fz * carry
-    const R = Math.max(2, carry * 0.06)
-    const rp: number[] = []
-    const ri: number[] = []
-    const M = 64
-    for (let i = 0; i <= M; i++) {
-      const a = (i / M) * Math.PI * 2
-      for (const r of [R - w * 2, R + w * 2]) {
-        const x = cx + Math.cos(a) * r
-        const z = cz + Math.sin(a) * r
-        rp.push(x, heightAt(x, z) + 0.08, z)
-      }
-      if (i < M) ri.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3)
-    }
-    const rg = new THREE.BufferGeometry()
-    rg.setAttribute("position", new THREE.Float32BufferAttribute(rp, 3))
-    rg.setIndex(ri)
-    this.ring.geometry.dispose()
-    this.ring.geometry = rg
+  set(points: readonly [number, number, number][]) {
+    // The ball's centre sits a radius above the turf; the line rides just under it.
+    this.pts = points.map((p) => new THREE.Vector3(p[0], p[1] - BALL_R + 0.006, p[2]))
+  }
+
+  clear() {
+    this.pts = []
+    this.strip.clear()
+  }
+
+  update(camera: THREE.PerspectiveCamera, viewportH: number) {
+    if (!this.group.visible) return
+    if (this.pts.length > 1) this.strip.draw(this.pts, camera, viewportH, 2.4)
+    else this.strip.clear()
   }
 }

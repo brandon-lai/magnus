@@ -11,14 +11,20 @@ import { SwingInput, type SwingDone } from "./input/swing"
 import { CHAMPIONSHIP_DATE, FREE_PLAYER, FREE_TEE_TIME, freePlayConditions } from "./conditions"
 import { daylight } from "./sun"
 import { Sound, type Level } from "./audio"
+import { walkTheLine, type LineRead } from "./read"
 import type {
   Analysis, Ball, CaddieRead, Card, ClubId, Conditions, CourseSpec, Delivered, Device, HoleInfo, HoleState, P2, Prepared,
-  Player, Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, V3,
+  Player, PuttLine, PuttRead, Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, Trail, V3,
 } from "./types"
 import { BAG, MS_TO_MPH } from "./types"
 
 /** About fifteen minutes a hole: the sun moves through a round. */
 const HOLE_HOURS = 0.25
+/** The ball's radius, m (crates/sim: R). */
+const BALL_R = 0.02135
+
+/** Putts, and chips from the fringe, get the green reads. */
+export const onGreen = (b: Ball) => b.surface === "Green" || b.surface === "Fringe"
 
 export type GameOpts = {
   seed?: number
@@ -36,14 +42,21 @@ export type GameOpts = {
   tee?: string
   /** People watching (career events by tier; nobody in free play or the weekly medal). */
   gallery?: number
+  /** A caddie on the bag. Free play and the weekly medal always have one; a career hires one. */
+  caddie?: boolean
 }
 
 export type Phase = "loading" | "overview" | "address" | "flight" | "result" | "holed" | "round-over" | "error" | "no-gpu"
 export type Difficulty = "learn" | "amateur" | "tour"
 export type CamStyle = "broadcast" | "follow"
+/** The views a player takes before a shot: down at the lie, crouched behind a putt, or from
+ * the side of its line. */
+export type Look = "lie" | "crouch" | "line" | null
 
 export type ShotRecord = { prepared: Prepared; finish: ShotFinish; trace: Trace; latencyMs: number; caddie: CaddieRead | null }
-export type PracticeSwing = { analysis: Analysis; delivered: Delivered | null; trace: Trace }
+/** `pace_m` (putter only): the level putt the stroke would hole, at a pace that would finish
+ * 17 inches past (the putting twin of the club speed a full practice swing shows). */
+export type PracticeSwing = { analysis: Analysis; delivered: Delivered | null; trace: Trace; pace_m: number | null }
 
 export type HoleMeta = { number: number; par: number; name: string; length_m: number }
 
@@ -64,6 +77,10 @@ export type GameState = {
   setup: Setup
   aim: number
   caddie: CaddieRead | null
+  /** The caddie's read of a putt (computed on the green whether or not the caddie may say it). */
+  puttRead: PuttRead | null
+  /** Whether the caddie talks: not at Tour, and in a career only once one is hired. */
+  caddieSpeaks: boolean
   live: Sample[]
   liveDevice: Device
   swinging: boolean
@@ -75,7 +92,9 @@ export type GameState = {
   difficulty: Difficulty
   camStyle: CamStyle
   firstPerson: boolean
-  lieView: boolean
+  look: Look
+  /** What walking the line told the player's feet (while `look` is "line"). */
+  lineRead: LineRead | null
   sound: Level
   stats: Stats
 }
@@ -158,6 +177,10 @@ export class Game {
   private readonly course: CourseSpec
   private readonly date: [number, number, number]
   private readonly tee: string
+  /** Outside a career every round has a caddie; in a career, only once you hire one. */
+  readonly hasCaddie: boolean
+  /** Guides answer in order; a reply for an older setup is dropped. */
+  private guideSeq = 0
   private holeIdx = 0
   /** Sound starts on the player's first gesture (game/audio.ts). */
   readonly sound: Sound
@@ -175,9 +198,12 @@ export class Game {
     this.course = opts.course ?? COURSES[0]
     this.date = opts.date ?? CHAMPIONSHIP_DATE[this.course.style]
     this.tee = opts.tee ?? "back"
+    this.hasCaddie = this.kind !== "career" || !!opts.caddie
     const conditions = opts.conditions ?? freePlayConditions(this.course, this.seed)
     this.sound = new Sound()
     this.sound.gallery = opts.gallery ?? 0
+    // The weekly medal compares players, so everyone gets the same help: Amateur.
+    const difficulty: Difficulty = opts.kind === "weekly" ? "amateur" : (opts.difficulty ?? "amateur")
     this.s = {
       phase: "loading",
       stage: "Starting",
@@ -193,6 +219,8 @@ export class Game {
       setup: standardSetup("Driver"),
       aim: 0,
       caddie: null,
+      puttRead: null,
+      caddieSpeaks: difficulty !== "tour" && this.hasCaddie,
       live: [],
       liveDevice: "Mouse",
       swinging: false,
@@ -201,11 +229,11 @@ export class Game {
       practice: false,
       practiceSwings: [],
       fault: null,
-      // The weekly medal compares players, so everyone gets the same help: Amateur.
-      difficulty: opts.kind === "weekly" ? "amateur" : (opts.difficulty ?? "amateur"),
+      difficulty,
       camStyle: "broadcast",
       firstPerson: false,
-      lieView: false,
+      look: null,
+      lineRead: null,
       sound: this.sound.level,
       stats: { fps: 0, frameMs: 0, gpuMs: null, ratio: 1, physicsMs: 0, physicsMax: 0, latencyMs: null, backend: null },
     }
@@ -258,6 +286,7 @@ export class Game {
       this.set({ holes: lc.holes })
       this.set({ stage: "Starting the renderer" })
       const world = new World(canvas, opts.forceWebGL || support === "webgl2")
+      world.reduced = this.reduced
       this.world = world
       const backend = await world.init()
       this.set({ stats: { ...this.s.stats, backend } })
@@ -290,7 +319,7 @@ export class Game {
     const sim = this.sim!
     const world = this.world!
     this.flight = null
-    this.set({ phase: "loading", stage: "Reading the hole", hole: state, pin, lastShot: null, lieView: false })
+    this.set({ phase: "loading", stage: "Reading the hole", hole: state, pin, lastShot: null, look: null, lineRead: null, puttRead: null })
     const t0 = performance.now()
     const info = await sim.call<HoleInfo>({ cmd: "hole_info", course: this.course.id, hole: state.number })
     const load = await world.loadHole(sim, this.course, info, this.lite, (stage) => this.set({ stage }))
@@ -374,25 +403,33 @@ export class Game {
     const info = this.s.info
     const pin = this.s.pin
     if (!sim || !world || !hs || !info || !pin) return
+    // The tracer belongs to the shot just watched; over the next address it reads as a stray line.
+    world.tracer.clear()
     const putt = hs.ball.surface === "Green"
     const aim = this.defaultAim(info, hs.ball, pin)
+    const at = { course: this.course.id, hole: hs.number, conditions: this.s.conditions, player: this.player, ball: hs.ball.p, lie: hs.ball.lie }
     let caddie: CaddieRead | null = null
+    let puttRead: PuttRead | null = null
     try {
-      caddie = await sim.call<CaddieRead>({
-        cmd: "caddie", course: this.course.id, hole: hs.number, conditions: this.s.conditions, player: this.player,
-        ball: hs.ball.p, lie: hs.ball.lie, target: pin, bag: BAG,
-      })
+      caddie = await sim.call<CaddieRead>({ cmd: "caddie", ...at, target: pin, bag: BAG })
     } catch (e) {
       console.warn("caddie", e)
+    }
+    if (onGreen(hs.ball)) {
+      try {
+        puttRead = await sim.call<PuttRead>({ cmd: "putt_read", ...at, pin })
+      } catch (e) {
+        console.warn("putt read", e)
+      }
     }
     const prev = this.s.setup.club
     let club: ClubId
     if (putt) club = "Putter"
-    else if (this.s.difficulty !== "tour" && caddie) club = caddie.suggest
+    else if (this.s.caddieSpeaks && caddie) club = caddie.suggest
     else if (hs.ball.lie === "Tee" && hs.par >= 4) club = "Driver"
     else club = prev === "Putter" || prev === "Driver" ? "Iron7" : prev
     const setup = standardSetup(club, this.player.left_handed)
-    this.set({ phase: "address", setup, aim, caddie, fault: null, lieView: false, live: [], swinging: false })
+    this.set({ phase: "address", setup, aim, caddie, puttRead, fault: null, look: null, lineRead: null, live: [], swinging: false })
     this.placeGolfer()
     this.frame(walk)
     this.input!.enabled = true
@@ -405,25 +442,70 @@ export class Game {
     if (!world || !hs) return
     const ball = this.v3(hs.ball.p)
     const putt = this.s.setup.club === "Putter"
-    if (this.s.lieView) world.lie(ball, this.s.aim)
-    else world.address(ball, this.s.aim, this.pinV(), putt, this.s.firstPerson)
+    const pin = this.pinV()
+    const look = this.s.look
+    if (look === "lie") world.lie(ball, this.s.aim)
+    else if (look === "crouch" && pin) world.crouch(ball, pin)
+    else if (look === "line" && pin) world.walkLine(ball, pin)
+    else world.address(ball, this.s.aim, pin, putt, this.s.firstPerson)
     if (walk && !this.reduced) world.walkTo(2.4)
     else if (walk) world.cutNow()
     this.updateGuide()
   }
 
+  /**
+   * The help drawn on the course: Learn's aim line and path trail (full shots) or putt
+   * preview (putts), and the slope grid on the green at Learn and Amateur. The sim draws the
+   * trail and the preview, so they move with every setup change; a reply that comes back
+   * after a newer change is dropped.
+   */
   private updateGuide() {
     const world = this.world
+    const sim = this.sim
     const hs = this.s.hole
-    if (!world || !hs) return
-    const club = this.s.setup.club
-    const read = this.s.caddie?.clubs.find((c) => c.club === club)
-    const show = this.s.difficulty === "learn" && club !== "Putter" && !!read && this.s.phase === "address"
-    world.aim.group.visible = show
-    if (show && read && world.terrain) {
+    const t = world?.terrain
+    if (!world || !sim || !hs || !t) return
+    const seq = ++this.guideSeq
+    const heightAt = (a: number, b: number) => t.heightAt(a, b)
+    const phase = this.s.phase
+    const address = phase === "address"
+    const learn = this.s.difficulty === "learn"
+    const putter = this.s.setup.club === "Putter"
+    const grid = this.s.difficulty !== "tour" && onGreen(hs.ball) && (address || phase === "flight" || phase === "result")
+    if (grid && !world.slope.ready) world.slope.build(t)
+    if (grid && this.s.pin) {
+      const [bx, bz] = hs.ball.p
+      // The putt and a little more: the hole's side of the green and the ground around the ball.
+      world.slope.focus(bx, bz, Math.max(6, Math.hypot(this.s.pin[0] - bx, this.s.pin[1] - bz) + 3))
+    }
+    world.slope.group.visible = grid
+    const trail = learn && address && !putter
+    world.aim.group.visible = trail
+    world.aim.clearTrail()
+    const read = this.s.puttRead
+    const preview = learn && address && putter && !!read && !!this.s.pin
+    world.preview.group.visible = preview
+    world.preview.clear()
+    const at = { course: this.course.id, hole: hs.number, conditions: this.s.conditions, player: this.player, ball: hs.ball.p, lie: hs.ball.lie }
+    if (trail) {
       const [x, y, z] = this.v3(hs.ball.p)
-      const t = world.terrain
-      world.aim.set(new THREE.Vector3(x, y, z), this.s.aim + (this.s.setup.face_deg * DEG) * 0.85, read.today_m ?? read.still_m, (a, b) => t.heightAt(a, b))
+      const from = new THREE.Vector3(x, y, z)
+      const stock = this.s.caddie?.clubs.find((c) => c.club === this.s.setup.club)
+      world.aim.set(from, this.s.aim, stock ? (stock.today_m ?? stock.still_m) : 150, heightAt)
+      sim
+        .call<Trail>({ cmd: "trail", ...at, setup: this.s.setup, aim: this.s.aim })
+        .then((r) => {
+          if (seq === this.guideSeq && world.aim.group.visible) world.aim.trail(r.points, r.land, from, heightAt)
+        })
+        .catch((e) => console.warn("trail", e))
+    }
+    if (preview && read) {
+      sim
+        .call<PuttLine>({ cmd: "putt_line", ...at, pin: this.s.pin, aim: this.s.aim, club_speed: read.club_speed, setup: this.s.setup })
+        .then((r) => {
+          if (seq === this.guideSeq && world.preview.group.visible) world.preview.set(r.points)
+        })
+        .catch((e) => console.warn("putt line", e))
     }
   }
 
@@ -454,7 +536,7 @@ export class Game {
     const [lo, hi] = SETUP_LIMITS[key]
     this.set({ setup: { ...this.s.setup, [key]: clamp(Math.round(value * 100) / 100, lo, hi) } })
     this.placeGolfer()
-    if (key === "face_deg") this.updateGuide()
+    this.updateGuide()
   }
 
   resetSetup() {
@@ -470,7 +552,7 @@ export class Game {
 
   setDifficulty(d: Difficulty) {
     if (this.kind === "weekly") return
-    this.set({ difficulty: d })
+    this.set({ difficulty: d, caddieSpeaks: d !== "tour" && this.hasCaddie })
     this.updateGuide()
   }
 
@@ -484,14 +566,24 @@ export class Game {
   }
 
   setFirstPerson(on: boolean) {
-    this.set({ firstPerson: on, lieView: false })
+    this.set({ firstPerson: on, look: null, lineRead: null })
     if (this.s.phase === "address") this.frame(false)
   }
 
-  setLieView(on: boolean) {
-    if (this.s.phase !== "address") return
-    this.set({ lieView: on })
+  /** Take a look (or step back to address with null, or the same look again). Crouching and
+   * walking the line are for a ball on the green or its fringe. */
+  setLook(look: Look) {
+    const hs = this.s.hole
+    const pin = this.s.pin
+    const world = this.world
+    if (this.s.phase !== "address" || !hs || !pin || !world?.terrain) return
+    if (look === this.s.look) look = null
+    if ((look === "crouch" || look === "line") && !onGreen(hs.ball)) return
+    const t = world.terrain
+    const lineRead = look === "line" ? walkTheLine((a, b) => t.heightAt(a, b), hs.ball.p, pin) : null
+    this.set({ look, lineRead })
     this.frame(false)
+    if (this.reduced) world.cutNow()
   }
 
   // --- the swing --------------------------------------------------------------------------
@@ -516,10 +608,10 @@ export class Game {
     this.set({ live: d.trace.samples, swinging: false })
     if (this.s.practice) {
       try {
-        const r = await sim.call<{ analysis: Analysis; delivered?: Delivered }>({
-          cmd: "practice", setup: this.s.setup, trace: d.trace, player: this.player, lie: hs.ball.lie,
+        const r = await sim.call<{ analysis: Analysis; delivered?: Delivered | null; pace_m?: number | null }>({
+          cmd: "practice", setup: this.s.setup, trace: d.trace, player: this.player, lie: hs.ball.lie, conditions: this.s.conditions,
         })
-        const ps: PracticeSwing = { analysis: r.analysis, delivered: r.delivered ?? null, trace: d.trace }
+        const ps: PracticeSwing = { analysis: r.analysis, delivered: r.delivered ?? null, trace: d.trace, pace_m: r.pace_m ?? null }
         if (r.delivered) this.world?.golfer.deliver(r.delivered.delivery.path_deg, r.delivered.delivery.face_deg, this.s.setup)
         if (r.delivered && this.s.setup.club !== "Putter") this.sound.whoosh(r.delivered.delivery.speed * MS_TO_MPH)
         this.world?.golfer.practiced()
@@ -569,13 +661,13 @@ export class Game {
       putt, trace: d.trace, prepared: r.prepared, impactAt: d.impactAt, marks, shown: false, latencyMs, caddie: this.s.caddie,
     }
     this.world!.tracer.clear()
-    this.world!.aim.group.visible = false
-    if (this.s.lieView) {
-      this.set({ lieView: false })
+    if (this.s.look) {
+      this.set({ look: null, lineRead: null })
       this.frame(false)
       this.world!.cutNow()
     }
     this.set({ phase: "flight" })
+    this.updateGuide()
   }
 
   private stepFlight(dt: number) {
@@ -634,6 +726,7 @@ export class Game {
     }
     // The finished flight stays, holding the ball where it stopped until the walk.
     this.set({ phase: "result", lastShot: rec, shots: [...this.s.shots, rec], hole: finish.hole, card: finish.card })
+    this.updateGuide()
   }
 
   /** The button after a shot: walk to the ball, or finish the hole. */
@@ -707,8 +800,9 @@ export class Game {
       world.track(f.p, f.v, this.pinV(), this.s.camStyle === "follow" && !f.putt)
     }
     if (ballP) {
+      // The sim tracks the ball's centre; the mesh is placed by the bottom of the ball.
       const g = world.terrain?.heightAt(ballP.x, ballP.z) ?? ballP.y
-      world.ball.place(ballP.x, ballP.y, ballP.z, g, world.camera, world.canvas.clientHeight || 1)
+      world.ball.place(ballP.x, ballP.y - BALL_R, ballP.z, g, world.camera, world.canvas.clientHeight || 1)
     } else if (this.s.hole) {
       const [x, y, z] = this.v3(this.s.hole.ball.p)
       world.ball.place(x, y, z, y, world.camera, world.canvas.clientHeight || 1)

@@ -210,6 +210,29 @@ export type CaddieRead = {
   line: string
 }
 
+/** The caddie's green read (crates/sim/src/putt.rs). */
+export type PuttRead = {
+  distance_m: number
+  /** The hole's height above the ball, m (+ uphill). */
+  rise_m: number
+  /** The heading that holes it. */
+  aim: number
+  /** Where that line passes the hole, m right (+) of the cup. */
+  aim_off_m: number
+  /** Putter head speed for the pace, m/s. */
+  club_speed: number
+  /** The level putt the same stroke holes at the same pace, m. */
+  plays_like_m: number
+  holes: boolean
+  line: string
+}
+
+/** A predicted roll: the ball's centre every 50 ms, to rest or into the cup. */
+export type PuttLine = { points: V3[]; holed: boolean }
+
+/** Learn's path trail: a stock swing with this setup, every 50 ms; `land` indexes the landing. */
+export type Trail = { points: V3[]; land: number }
+
 export type TreeKind = "Pine" | "Birch" | "Oak" | "Bush" | "Cactus" | "Desert"
 export type Tree = { x: number; z: number; kind: TreeKind; h: number; r: number; y: number }
 

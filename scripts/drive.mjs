@@ -5,8 +5,9 @@
 // Scenarios
 //   hole     play every hole of the round to the end (the bot picks club, aim and stroke;
 //            the stroke is then made with real input events, so the game reads it like a
-//            player's). REC=out.mp4 records it; SHOTS=dir saves captures along the way;
-//            HOLES=n stops once n holes are holed.
+//            player's). REC=out.mp4 records it; SHOTS=dir saves captures along the way
+//            (ADDR=1 adds every address, not just the first); HOLES=n stops once n holes
+//            are holed.
 //   effects  swings with chosen strokes, to show each input effect points the right way:
 //            stroke speed → club speed, stroke direction → path, face → curve.
 //   load     cold load at 50 Mbps with the cache off: time and bytes to the first swing.
@@ -17,6 +18,11 @@
 //            GREEN=n first moves the ball onto the green n metres short of the pin.
 //   grass    the ball on each surface in LIES (default Rough,DeepRough,FirstCut,Fairway), at
 //            address and in the lie view; SHOTS=dir saves each.
+//   reads    the help on screen at each difficulty: Learn's aim line and path trail from the
+//            tee; then, once the scripted golfer has played the ball onto the green, the putt
+//            preview, the slope grid, the caddie's read, crouching and walking the line,
+//            practice putts until their pace matches the caddie's, and that putt, measuring
+//            the ball's height as it rolls. BOTSEED=n picks the scripted approach (default 2000).
 //
 // Input: DEVICE=mouse (Input.dispatchMouseEvent), touch (Input.dispatchTouchEvent) or
 // gamepad (navigator.getGamepads stubbed before the page loads, driven per frame).
@@ -32,7 +38,7 @@ import { join } from "node:path"
 
 const [, , baseUrl, scenario = "hole", width = "1920", height = "1080"] = process.argv
 if (!baseUrl) {
-  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose|sound|grass> [width] [height]")
+  console.error("usage: node scripts/drive.mjs <url> <hole|effects|load|frame|pose|sound|grass|reads> [width] [height]")
   process.exit(2)
 }
 const W = Number(width)
@@ -381,9 +387,10 @@ async function swing(samples, device = DEVICE) {
 }
 
 async function practiceSwing(samples, device = DEVICE) {
-  const before = await js(`${STATE}.practiceSwings.length`)
+  // The list keeps the latest five, newest first: wait for a new head, not a longer list.
+  await js(`(window.__practiceHead = (${STATE}).practiceSwings[0] ?? null, 0)`)
   await stroke(samples, device)
-  await waitFor(`${STATE}.practiceSwings.length > ${before} || (${STATE}.practiceSwings.length === 5 && !${STATE}.swinging)`, 20000)
+  await waitFor(`(${STATE}).practiceSwings[0] && (${STATE}).practiceSwings[0] !== window.__practiceHead`, 20000)
   await sleep(150)
   return js(`(() => { const p = ${STATE}.practiceSwings[0]; return { analysis: p.analysis, delivery: p.delivered && p.delivered.delivery, device: p.trace.device } })()`)
 }
@@ -443,6 +450,7 @@ async function playHole() {
     await js(`window.__magnus.game.nudgeAim(${((input.aim - s.aim) * 180) / Math.PI})`)
     await sleep(900)
     if (n === 0) await shot("02-address")
+    else if (process.env.ADDR) await shot(`02-address-${n}`)
     const r = await swing(input.trace.samples)
     n++
     if (r.fault) {
@@ -714,12 +722,112 @@ async function grassLies() {
     await sleep(2800)
     out[want] = { at, stance: await js(`(() => { const c = window.__magnus.state().caddie; return c && { stance: c.stance, line: c.line } })()`) }
     await shot(`${want}-address`)
-    await js(`window.__magnus.game.setLieView(true)`)
+    await js(`window.__magnus.game.setLook("lie")`)
     await sleep(2400)
     await shot(`${want}-lie`)
-    await js(`window.__magnus.game.setLieView(false)`)
+    await js(`window.__magnus.game.setLook(null)`)
   }
   return { lies: out }
+}
+
+/** The reads and the help on screen, at each difficulty (see the header). */
+async function reads() {
+  await open(`seed=${process.env.SEED ?? "7"}${process.env.Q ? "&" + process.env.Q : ""}`)
+  await enter()
+  await toAddress()
+  const G = "window.__magnus.game"
+  const plate = `(document.querySelector('section[aria-label="Shot"]')?.innerText ?? "").replace(/\\s+/g, " ")`
+  const status = `[...document.querySelectorAll("[role=status]")].map((e) => e.innerText.trim()).filter(Boolean)`
+  const view = `(() => { const w = ${G}.world; return { trail: w.aim.group.visible, trailPts: w.aim.pts.length, preview: w.preview.group.visible, previewPts: w.preview.pts.length, slope: w.slope.group.visible, slopeDots: w.slope.count, plate: ${plate}, status: ${status} } })()`
+  const out = {}
+  for (const d of ["learn", "amateur", "tour"]) {
+    await js(`${G}.setDifficulty("${d}")`)
+    await sleep(2400)
+    await shot(`tee-${d}`)
+    out[`tee-${d}`] = await js(view)
+  }
+  // Play the hole for real (the scripted golfer's strokes through the real input path) until the
+  // ball is on the putting surface, so the read and the putt are of the sim's own ball.
+  await js(`${G}.setDifficulty("amateur")`)
+  out.approach = []
+  for (let k = 0; k < 6; k++) {
+    const s = await js(`(() => { const s = ${STATE}; return { aim: s.aim, ball: s.hole.ball } })()`)
+    if (s.ball.surface === "Green" || s.ball.surface === "Fringe") break
+    const bot = await js(`${G}.sim.call({ cmd: "bot_shot", device: "${DEV_NAME[DEVICE]}", seed: ${Number(process.env.BOTSEED ?? 2000) + k} })`)
+    await js(`${G}.setClub(${JSON.stringify(bot.input.setup.club)})`)
+    await js(`${G}.resetSetup()`)
+    await js(`${G}.nudgeAim(${((bot.input.aim - s.aim) * 180) / Math.PI})`)
+    await sleep(400)
+    const r = await swing(bot.input.trace.samples)
+    out.approach.push({ club: bot.input.setup.club, end: r.shot?.outcome.end, next: r.shot?.outcome.next?.surface, fault: r.fault })
+    await sleep(1200)
+    await enter()
+    await waitFor(`${STATE}.phase === "address" || ${STATE}.phase === "holed"`, 30000)
+    if ((await js(`${STATE}.phase`)) === "holed") throw new Error("holed before the green: try another SEED")
+  }
+  await toAddress()
+  await sleep(2600)
+  for (const d of ["learn", "amateur", "tour"]) {
+    await js(`${G}.setDifficulty("${d}")`)
+    await sleep(1800)
+    await shot(`green-${d}`)
+    out[`green-${d}`] = await js(view)
+  }
+  await js(`${G}.setDifficulty("amateur")`)
+  out.puttRead = await js(`${STATE}.puttRead && (({ line, distance_m, rise_m, aim_off_m, plays_like_m, holes }) => ({ line, distance_m, rise_m, aim_off_m, plays_like_m, holes }))(${STATE}.puttRead)`)
+  for (const look of ["crouch", "line"]) {
+    await js(`${G}.setLook("${look}")`)
+    await sleep(2600)
+    await shot(`look-${look}`)
+    out[`look-${look}`] = await js(`(() => ({ look: ${STATE}.look, lineRead: ${STATE}.lineRead, status: ${status}, golfer: ${G}.world.golfer.group.visible }))()`)
+  }
+  await js(`${G}.setLook(null)`)
+  await sleep(1500)
+  // Practice putts the way a player finds the pace: stroke, read "pace N ft", adjust, until it
+  // matches the caddie's "hit it like N feet". Then that stroke, along the caddie's line, is
+  // the putt.
+  const read = await js(`${STATE}.puttRead`)
+  const s0 = await js(`(() => { const s = ${STATE}; return { aim: s.aim } })()`)
+  await js(`${G}.nudgeAim(${((read.aim - s0.aim) * 180) / Math.PI})`)
+  // Learn's preview along the caddie's line: it should drop.
+  await js(`${G}.setDifficulty("learn")`)
+  await sleep(1800)
+  await shot("green-learn-aimed")
+  out["green-learn-aimed"] = await js(`(() => { const p = ${G}.world.preview.pts, pin = ${STATE}.pin, e = p[p.length - 1]; return { pts: p.length, endToPin_m: e ? +Math.hypot(e.x - pin[0], e.z - pin[1]).toFixed(3) : null } })()`)
+  await js(`${G}.setDifficulty("amateur")`)
+  await sleep(600)
+  await js(`${G}.setPractice(true)`)
+  await sleep(600)
+  const tries = []
+  let lo = 0.05
+  let hi = 1.2
+  let b = 0.35
+  for (let i = 0; i < 8; i++) {
+    const pr = await practiceSwing(synth({ b, tempo: 2, downMs: 380 }))
+    const pace = await js(`${STATE}.practiceSwings[0].pace_m`)
+    tries.push({ b: +b.toFixed(3), tempo: +pr.analysis.tempo.toFixed(2), pace_m: pace === null ? null : +pace.toFixed(2) })
+    if (pace === null) break
+    if (Math.abs(pace - read.plays_like_m) < 0.15) break
+    if (pace < read.plays_like_m) lo = b
+    else hi = b
+    b = (lo + hi) / 2
+  }
+  out.practice = { want_m: +read.plays_like_m.toFixed(2), tries }
+  await sleep(400)
+  await shot("practice-putt")
+  await js(`${G}.setPractice(false)`)
+  await sleep(300)
+  // While it rolls: the ball's centre over the turf, which should be one radius (21.35 mm).
+  await js(`(() => { window.__lift = []; const g = ${G}, w = g.world, T = w.terrain
+    const tick = () => { const s = g.s; if (s.phase === "flight") { const p = w.ball.mesh.position; window.__lift.push(p.y - T.heightAt(p.x, p.z)) }
+      if (s.phase === "address" || s.phase === "flight") requestAnimationFrame(tick) }
+    requestAnimationFrame(tick) })()`)
+  const r = await swing(synth({ b, tempo: 2, downMs: 380 }))
+  const lift = await js(`(() => { const a = window.__lift.slice().sort((x, y) => x - y); return a.length ? { frames: a.length, minMm: +(a[0] * 1000).toFixed(2), medianMm: +(a[a.length >> 1] * 1000).toFixed(2), maxMm: +(a[a.length - 1] * 1000).toFixed(2) } : null })()`)
+  out.putt = { club: r.shot?.prepared.delivered?.delivery.club, outcome: r.shot?.outcome ?? r, lift }
+  await sleep(600)
+  await shot("putt-result")
+  return out
 }
 
 async function load() {
@@ -749,6 +857,7 @@ try {
   else if (scenario === "pose") out = await poses()
   else if (scenario === "sound") out = await sounds()
   else if (scenario === "grass") out = await grassLies()
+  else if (scenario === "reads") out = await reads()
   else throw new Error(`unknown scenario ${scenario}`)
   console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)

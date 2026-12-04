@@ -109,6 +109,62 @@ fn fly_to(model: &FlightModel, wind: &Wind, start: Ball3, aim: f64, h: f64) -> O
     }
 }
 
+/// Learn's path trail: where a stock full swing with this setup goes today.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Trail {
+    /// [x, y, z] of the ball's centre every 50 ms, in the air and then on the ground to rest.
+    pub points: Vec<[f64; 3]>,
+    /// Index in `points` of the first landing (the last point if it never landed).
+    pub land: usize,
+}
+
+/// The flight and run of a stock full swing (`stock_analysis`) with `setup`, from the ball's
+/// lie and stance, in today's air and mean wind: the same delivery, impact and `ShotSim` a
+/// real swing goes through, so the setup's effects show exactly (open the face and the trail
+/// curves right). Information only, never physics.
+#[allow(clippy::too_many_arguments)]
+pub fn trail(hole: &Hole, cond: &Conditions, player: &Player, ball: P2, lie: Lie, setup: &Setup, aim: f64) -> Trail {
+    let lh = player.left_handed;
+    let mut setup = *setup;
+    setup.left_handed = lh;
+    let teed = lie == Lie::Tee;
+    let grad = if teed { [0.0, 0.0] } else { hole.grad(ball[0], ball[1]) };
+    let stance = Stance::from_grad(grad, aim_vec(aim), lh);
+    let mut body = player.body;
+    body.fatigue = 0.0;
+    let a = stock_analysis(setup.club);
+    let d = deliver(&a, Device::Mouse, &setup, &body, lie, &stance, 0.0, 0);
+    let club = player.kit.club(setup.club, body.driver_mph);
+    let mut l = impact_with(&club, &d.delivery, &d.contact);
+    if lh {
+        l = l.mirrored();
+    }
+    let (v, w) = to_world(&l, aim);
+    let th = if teed { tee_height(setup.club) } else { 0.0 };
+    let start = crate::shot::ball_centre(hole, ball, lie, th);
+    let mut e = crate::round::env(hole, cond, 0.0);
+    e.wind.gustiness = 0.0;
+    let mut sim = crate::shot::ShotSim::new(hole, e, start, v, w, aim, 0);
+    let r = sim.run();
+    let land_t = r.events.iter().find(|e| e.kind == crate::shot::EventKind::Land).map(|e| e.t);
+    let mut points = Vec::with_capacity(r.samples.len() / 5 + 2);
+    let mut land = None;
+    for (i, s) in r.samples.iter().enumerate() {
+        if let (None, Some(t)) = (land, land_t) {
+            if s[0] >= t {
+                land = Some(points.len());
+                points.push([s[1], s[2], s[3]]);
+                continue;
+            }
+        }
+        if i % 5 == 0 || i + 1 == r.samples.len() {
+            points.push([s[1], s[2], s[3]]);
+        }
+    }
+    let n = points.len();
+    Trail { points, land: land.unwrap_or(n.saturating_sub(1)) }
+}
+
 /// Read a shot from `ball` to `target`.
 pub fn read(hole: &Hole, cond: &Conditions, player: &Player, ball: P2, lie: Lie, target: P2, bag: &[ClubId]) -> Read {
     let aim = heading(ball, target);
@@ -302,6 +358,33 @@ mod tests {
         let pick = windy.clubs.iter().find(|c| c.club == windy.suggest).unwrap();
         assert!(pick.drift_m < -3.0, "{}", pick.drift_m);
         assert!(windy.line.contains("right to left: it'll move about") && windy.line.contains("yards left."), "{}", windy.line);
+    }
+
+    #[test]
+    fn the_trail_follows_the_setup() {
+        // Learn's path trail is the stock swing with this setup. `face_deg` is degrees right
+        // of target in the world, so a face aimed right curves the ball right whichever hand
+        // swings (open for a right-hander, shut for a left-hander); a left-hander opens it by
+        // aiming it left, and that curves left. A square face on a calm, level hole stays on
+        // the line.
+        let h = flat();
+        let calm = cond(0.0, 0.0);
+        let rh = Player { body: Body { driver_mph: 105.0, composure: 0.5, fatigue: 0.0 }, kit: Kit::FITTED, left_handed: false };
+        let lh = Player { left_handed: true, ..rh };
+        let square = Setup::standard(ClubId::Iron7);
+        let open = Setup { face_deg: 4.0, ..square };
+        let end = |t: &Trail| *t.points.last().unwrap();
+        let s = trail(&h, &calm, &rh, [230.0, 0.0], Lie::Fairway, &square, 0.0);
+        let o = trail(&h, &calm, &rh, [230.0, 0.0], Lie::Fairway, &open, 0.0);
+        let rl = trail(&h, &calm, &lh, [230.0, 0.0], Lie::Fairway, &open, 0.0);
+        let ol = trail(&h, &calm, &lh, [230.0, 0.0], Lie::Fairway, &Setup { face_deg: -4.0, ..square }, 0.0);
+        assert!(end(&s)[2].abs() < 1.0, "square stays on the line: {:?}", end(&s));
+        assert!(end(&o)[2] > 4.0, "a right-hander's open face goes right: {:?}", end(&o));
+        assert!(end(&rl)[2] > 4.0, "a face aimed right goes right for a left-hander too: {:?}", end(&rl));
+        assert!(end(&ol)[2] < -4.0, "a left-hander's open face goes left: {:?}", end(&ol));
+        let land = s.points[s.land];
+        assert!(land[0] - 230.0 > 130.0 && land[0] < end(&s)[0], "lands, then runs on: {land:?} {:?}", end(&s));
+        assert!(s.points[..s.land].iter().any(|p| p[1] > 15.0), "flies");
     }
 
     /// Level along the line (+x), falling toward +z by `tz` per metre.
