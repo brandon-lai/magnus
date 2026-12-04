@@ -159,7 +159,7 @@ const SETUP: Record<string, number> = { local: -1.0, junior: -0.5, college: 0, e
 
 /** What the team costs (ours: typical amateur prices, not from the PRD). */
 export const TEAM = {
-  caddie: { cost: "$150 an away event", label: "Caddie", gives: "Green reads and yardages on the course; about 0.3 a round in simmed rounds." },
+  caddie: { cost: "$150 an away event", label: "Caddie", gives: "A club and what it plays today, and green reads, on the course; about 0.3 a round in simmed rounds." },
   coach: { cost: "$60 a week", label: "Coach", gives: "Reads your miss after every played round; steadier simmed rounds." },
   trainer: { cost: "$45 a week", label: "Trainer", gives: "Club speed from fitness, and fatigue that clears faster." },
 } as const

@@ -259,7 +259,10 @@ pages by `contrast.mjs`; the lowest of those is recorded in the README.
 **The scene's own graphics** (the tracer, the aim line, the slope grid, the putt preview)
 sit over the render, so their contrast is judged by eye in captures and listed as unmeasured.
 The tracer is red-500 with a red-200 core so it reads against pale sky, dark pines and turf.
-Slope dots and aim lines are chalk.
+The aim line, the path trail and the putt preview are chalk, held at a constant width on
+screen. The slope grid is a chalk comet every yard: a round head (1.4 cm on the turf against
+the ball's 2.1, so the ball stays the brightest thing on the green) sliding down the fall
+line, with a tail whose length is the slope. Under reduced motion the comets rest.
 
 ## Typography
 
@@ -329,6 +332,17 @@ error and selected (a chalk border plus a check or a label, never colour alone).
 - **The board:** position, name, to par, thru; under-par cells on score-under-subtle.
 - **The calendar:** a week per row; entry deadlines, travel and school terms as plain
   labels with icons.
+- **The yardage book:** the hole and its green drawn the way a printed book draws them,
+  in the plate's own ramp, as a dialog over the course. Ground is graphite steps (rough is
+  the plate itself, 925; fairway 850; collar 800; green 750; water 950 with drawn waves),
+  hatched where a book hatches (stipple for the fescue, heather or desert beyond the mown
+  ground; sand, straw and waste in their own patterns), with outlines in graphite-400 to 500
+  and the green's edge, the arcs and the club's carry in chalk. Labels are chalk on a 3px
+  halo of the plate, so every figure sits on chalk-on-plate (16.18:1) whatever is under it.
+  No red: red means under par. Map figures are 11 to 12px bold, under the HUD's 12.8px floor,
+  as a printed book's are, so the drawing stays readable. Every figure except the round
+  arc numbers is also listed beside the map at body size. At Tour the green is drawn at the
+  Rules' 3/8 inch to 5 yards, in CSS inches.
 
 ## Motion
 

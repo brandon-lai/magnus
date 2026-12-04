@@ -353,7 +353,7 @@ export class Game {
     world.cutNow()
     this.set({ phase: "overview", info, hole: state, pin, aim, stage: "" })
     this.placeGolfer(standardSetup(state.par >= 4 ? "Driver" : "Iron7", this.player.left_handed))
-    // Drawn now, during the flyover, so the book opens at once with its pages in place.
+    // Drawn now, while the overview shows the hole, so the book opens at once with its pages in place.
     this.readBook(state.number)
   }
 

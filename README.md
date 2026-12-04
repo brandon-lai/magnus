@@ -177,13 +177,34 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
 - **The caddie's read keeps its causes apart too** (`crates/sim/src/caddie.rs`). Before you swing it flies a stock swing with each club three ways: in today's wind, in calm air, and in calm air from level ground. The wind's push is the first minus the second; the stance's curve is the second minus the third. So it never blames the wind for a side slope or the slope for the grass. A render caught it doing both: from the rough on a 2° side slope it said the stance would send the ball 10 yards left, which was really the rough shutting the face.
 - **Keyboard swing: hold Space to take the club back, release to swing.** It's a timing input for players who can't drag. The sim knows the device, and a keyboard swing never counts in ranked play (the weekly leaderboard).
 - **Difficulty is information only, never physics.**
-  - Learn: an aim guide, a path trail and a putt preview.
-  - Amateur: the caddie's club and read, and a slope grid.
+  - Learn: everything Amateur has, plus an aim line with the stock shot's path trail, and on the green a putt preview that rolls the caddie's pace along *your* aim. It shows the miss and leaves the line to you.
+  - Amateur: the caddie's club and reads, and a slope grid on the green.
   - Tour: none of these.
+  - Every level keeps the player's own reads (the lie up close, crouching, walking the line and the yardage book), because any golfer has them.
 - **Pressure** (open question): a seeded wobble on tempo only. Its sigma is 0.15 of the tempo ratio at full pressure, and composure from experience in contention cuts it by up to 75%. Why:
   - It never touches the path or the face the hands made, so a pressure miss still has a cause the trace shows.
   - At 0.15, a smooth 3:1 tempo varies by about as much as a club golfer's tempo does from swing to swing.
   - It never reaches zero, because pressure never does.
+
+### Reading the shot
+
+The PRD's "walk up and read the shot". All of it is information: none of it touches the physics, and none of it aims for you.
+
+- **Walking up.** After each shot the camera walks the golfer to the ball. At address, "Look at the lie" puts the camera down at the ball, close enough to see how it sits.
+- **Wind** shows where a golfer looks for it: the flag, the treetops and the grass, all moved by the same gusting field the ball flies through. The shot plate's arrow gives its speed and whether it's into you, helping or across. The caddie turns it into yards and a club: "168 to the pin, plays 174, into the wind. 6-iron."
+- **The caddie never lines you up.** Rule 10.2b(4) bars a caddie from standing behind a player to help with the line, so the read is words and numbers and you set the aim. The caddie speaks at Learn and Amateur; in a career only once you've hired one.
+- **Green reads.** Crouch behind the ball (C) and walk the line (W) at every difficulty.
+  - Walking the line gives the rise in inches and the side slope in percent, and where the slope is strongest. Under 0.15% it calls the putt straight. Between 0.15% and 0.4% it says the putt only leans one way: a 0.3% tilt still moves a 20-footer about three inches, so "straight" would be a wrong read, but it's too little for feet to be sure of.
+  - The caddie's putt read is the sim itself (`crates/sim/src/putt.rs`). It rolls a centred stroke through the same physics with the cup taken out, and walks the aim and the pace until the ball crosses the hole's centre and would finish 17 inches past it. That's the pace Pelz measured holing the most putts.
+  - It says where to aim and "hit it like N feet": the level putt the same stroke would hole. A practice putt shows its pace in the same unit, so the two can be matched.
+- **The yardage book** (B, or the Yardage book button at address; `crates/sim/src/book.rs`, `components/game/book.tsx`):
+  - **It's drawn from the ground the ball plays on.** The sim traces every surface's outline and the green's contours (marching squares, with exact crossings) from the same fields the ball rolls on, so the book can't disagree with the ground. It runs in the worker once per hole, about 20 ms and 22 KB, while the view from behind the tee shows the hole, so the book opens at once.
+  - **The hole page** shows the front, middle and back of the green and the pin, from your ball. Arcs at 100 to 300 yards measure to the middle of the green, the way courses paint them on plates and books print them. Your club's stock carry in still air is an arc on your aim. Every bunker and water in play has two figures: the yards from your ball to reach it, and to carry it. The map labels what fits without overlapping, and the list beside it has every hazard.
+  - **The green page** shows contours every 5 cm, heavier every 20 cm, and the high and low points. It also gives the pin today, in yards on and from the nearer side, the depth, and the speed on the Stimpmeter.
+  - **At Learn and Amateur** the green page adds slope arrows and the fall at the hole ("falls toward the front, about 3.5%"), and the hole page adds what the club plays today.
+  - **At Tour** the book is what the Rules let a player carry. Interpretation 4.3a/1 (USGA, 2019) limits a green's drawing to 3/8 inch to 5 yards (1:480), on a page no larger than 4¼ × 7 inches. Tour draws the green at that scale, without arrows. The scale is in CSS inches (96 px to the inch), so a low-density screen or browser zoom draws it larger. The Rules allow handwritten notes too; the book has none, because a note would be the game's and not the player's.
+  - **It opens only at address, and no stroke can start while it's open**, wherever focus is. Escape or B closes it. Focus starts on the open page's tab, and the arrow keys turn pages.
+  - **On a phone,** the setup sheet closes as the book opens. Two modal dialogs open at once would both close on one Escape.
 
 ### Lies and ground: physics, never a penalty number
 
@@ -350,7 +371,7 @@ The engine is `lib/career/engine.ts`. It applies the ruleset data and never hold
 - **What the character gains** changes only what a swing can reach or how a simmed round goes, never what your input does:
   - driver speed from fitness: +0.03 mph a week to age 21, or +0.12 with a trainer, capped at 112 and 118;
   - a fitting, which affects the sim's kit fit;
-  - a caddie, about 0.3 strokes a round in simmed rounds, plus green reads and yardages on the course;
+  - a caddie, about 0.3 strokes a round in simmed rounds, plus a club, what it plays today and green reads on the course;
   - a coach, who makes simmed rounds steadier and reads your miss;
   - composure from experience in contention: +0.03 for each final round you start within three of the lead. It shrinks the pressure wobble on tempo.
 - **Money.** A used bag and $2,400 to start, plus $1,500 of family support each season.
@@ -454,6 +475,7 @@ Generated players never reproduce a real professional's name. The field generato
   - **Input to launch**, from the impact sample to the first rendered frame of the flight: 39–52 ms with headless Chrome capped at 30 fps (target: under 50 ms).
   - **Each hole package:** 1.5–6.3 MB full and 1.2–4.3 MB lite as downloaded, over all 54 holes (target: under 25 MB). Each loads in about 0.3 s from its package once downloaded, and the next hole downloads while you play.
 
+- **Reading the shot:** the lie camera, crouching, walking the line, the caddie's club and putt reads, and the yardage book are render-checked. The book was checked on both pages, at all three difficulties, at 1440 and at a 390 px phone, opened and closed from the keyboard, with no stroke possible while it's open.
 - **Courses:** Gannet Head (links), Ling Common (heathland) and Caliche Wash (desert) each have 18 holes. A bot plays every hole of every course from both tees in `npm run test:courses`.
 - **Weekly medal:** `/api/weekly` serves the ISO week's seed. `/api/verify` re-simulates a submitted trace with the same wasm and accepts a real trace, but rejects a tampered or scripted one (`tests/verify.test.ts`). A full weekly nine was played in Chrome with real input; the server's replay matched the card, `/weekly` listed the round as checked, and Post showed the no-database refusal.
 - **Accounts, the board and cloud backups** work against local Postgres, through the real route handlers, in `tests/db.test.ts`. `/account`, the backups on `/career` and the delete buttons on `/privacy` call them. Production has no database yet, so those routes answer 503 there and the pages say so.
