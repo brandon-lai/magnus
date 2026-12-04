@@ -118,7 +118,7 @@ export default function PlayScreen() {
               score: r.to_par,
               me: r.id === E.ME,
             })),
-            foot: foot.join(" · "),
+            foot: foot.join(", "),
           }
         }
         if (round > 1) {

@@ -309,11 +309,11 @@ function SetupControls({ s, game }: { s: GameState; game: Game }) {
 // --- the strobe plate (bottom-centre) ----------------------------------------------------------
 
 function tempoLine(a: { tempo: number; back_ms: number; down_ms: number }) {
-  return `${a.tempo.toFixed(1)} : 1 · ${timesLine(a)}`
+  return `${a.tempo.toFixed(1)} : 1, ${timesLine(a)}`
 }
 
 function timesLine(a: { back_ms: number; down_ms: number }) {
-  return `${(a.back_ms / 1000).toFixed(2)} s back · ${(a.down_ms / 1000).toFixed(2)} s down`
+  return `${(a.back_ms / 1000).toFixed(2)} s back, ${(a.down_ms / 1000).toFixed(2)} s down`
 }
 
 function StrobePlate({ s }: { s: GameState }) {
@@ -362,21 +362,32 @@ function PracticeList({ s }: { s: GameState }) {
                 <span className="bg-muted-foreground" style={{ width: `${(a.back_ms / max) * 100}%` }} />
                 <span className="bg-foreground" style={{ width: `${(a.down_ms / max) * 100}%` }} />
               </div>
-              <p className="nums text-xs">
+              {/* Columns, so tempo, speed and path line up down the list; the hidden commas are for
+                  screen readers, which would otherwise run the figures together. */}
+              <p className="nums grid grid-cols-[4.5rem_4.5rem_1fr] gap-x-2 text-xs">
                 {ok ? (
                   <>
                     <span className="font-bold">{a.tempo.toFixed(1)} : 1</span>
                     {p.pace_m !== null ? (
-                      <span className="text-muted-foreground"> · pace {ft(p.pace_m)} ft</span>
+                      <span className="col-span-2 text-muted-foreground">
+                        <span className="sr-only">, </span>pace {ft(p.pace_m)} ft
+                      </span>
                     ) : (
-                      <>
-                        {p.delivered && <span className="text-muted-foreground"> · {mph(p.delivered.delivery.speed)} mph</span>}
-                        {p.delivered && <span className="text-muted-foreground"> · path {rl(p.delivered.delivery.path_deg, 0)}</span>}
-                      </>
+                      p.delivered && (
+                        <>
+                          <span className="text-muted-foreground">
+                            <span className="sr-only">, </span>
+                            {mph(p.delivered.delivery.speed)} mph
+                          </span>
+                          <span className="text-muted-foreground">
+                            <span className="sr-only">, </span>path {rl(p.delivered.delivery.path_deg, 0)}
+                          </span>
+                        </>
+                      )
                     )}
                   </>
                 ) : (
-                  <span className="text-muted-foreground">Not a full swing</span>
+                  <span className="col-span-3 text-muted-foreground">Not a full swing</span>
                 )}
               </p>
             </li>
@@ -417,11 +428,15 @@ export function HowToSwing() {
           Hold <Kbd>Space</Kbd> to swing back and release to swing through: a smooth, repeatable swing for players who
           can&apos;t drag. It is a stock swing, so it never counts in ranked play.
         </p>
-        <ul className="grid gap-1 text-muted-foreground">
+        <ul className="grid gap-x-4 gap-y-1 text-muted-foreground sm:grid-cols-2">
           <li><Kbd>←</Kbd> <Kbd>→</Kbd> aim (hold <Kbd>Shift</Kbd> for 5°)</li>
           <li><Kbd>[</Kbd> <Kbd>]</Kbd> change club</li>
-          <li><Kbd>P</Kbd> practice swings · <Kbd>L</Kbd> look at the lie · <Kbd>B</Kbd> yardage book · <Kbd>F</Kbd> first person</li>
-          <li>On the green: <Kbd>C</Kbd> crouch behind the ball · <Kbd>W</Kbd> walk the line</li>
+          <li><Kbd>P</Kbd> practice swings</li>
+          <li><Kbd>L</Kbd> look at the lie</li>
+          <li><Kbd>B</Kbd> yardage book</li>
+          <li><Kbd>F</Kbd> first person</li>
+          <li><Kbd>C</Kbd> crouch behind the ball, on the green</li>
+          <li><Kbd>W</Kbd> walk the line, on the green</li>
           <li><Kbd>Enter</Kbd> walk on</li>
         </ul>
       </section>
@@ -556,7 +571,7 @@ function Card({ s, carry }: { s: GameState; carry?: Carry }) {
       <thead>
         <tr className="border-b text-xs text-muted-foreground">
           <th scope="row" className="py-1 text-left font-normal">Hole</th>
-          {carry && <th scope="col" className="nums py-1 font-normal">1–{carry.holes}</th>}
+          {carry && <th scope="col" className="nums py-1 font-normal">1 to {carry.holes}</th>}
           {c.scores.map((_, i) => (
             <th key={i} scope="col" className="nums py-1 font-normal">{c.holes[i]}</th>
           ))}
@@ -843,7 +858,7 @@ export function Hud({
             </h2>
             <p className="wide nums text-sm">
               Par {hs.par}
-              {meta ? ` · ${yd(meta.length_m)} yd` : ""} · greens at {s.conditions.stimp.toFixed(1)}
+              {meta ? `, ${yd(meta.length_m)} yd` : ""}. Greens at {s.conditions.stimp.toFixed(1)}.
             </p>
             <WindArrow s={s} />
             <Button autoFocus onClick={() => void game.next()}>
@@ -862,8 +877,8 @@ export function Hud({
               {scoreName(hs.strokes, hs.par)}
             </h2>
             <p className="nums text-sm text-muted-foreground">
-              {hs.strokes} {hs.strokes === 1 ? "stroke" : "strokes"} · {hs.putts} {hs.putts === 1 ? "putt" : "putts"}
-              {hs.penalties ? ` · ${hs.penalties} penalty` : ""}
+              {hs.strokes} {hs.strokes === 1 ? "stroke" : "strokes"}, {hs.putts} {hs.putts === 1 ? "putt" : "putts"}
+              {hs.penalties ? `, ${hs.penalties} penalty ${hs.penalties === 1 ? "stroke" : "strokes"}` : ""}
             </p>
             <Card s={s} carry={carry} />
             <Button autoFocus onClick={() => void game.next()}>

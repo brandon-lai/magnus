@@ -395,6 +395,12 @@ event", "Sim the rest of the round", "Delete my swing traces". Refusals say what
 and what still works: "This build has no database, so scores aren't posted. Your round is
 still verified and saved on this device."
 
+Facts run as a sentence or sit in columns, never strung on middle dots: "3 rounds at Caliche
+Wash, with a field of 75. Near home." One dot may join two facts in the score bug ("Par 4 ·
+385 yd"), as a broadcast caption does. Copy never uses a dash. The only en dashes are
+notation: a hazard's reach-to-carry range on the yardage book map ("236–262"), as printed
+books mark it, and an empty cell in a readout.
+
 ## Do's and Don'ts
 
 - Do keep every HUD plate opaque, on a token, measured.

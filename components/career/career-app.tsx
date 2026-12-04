@@ -27,6 +27,9 @@ const MODES: { id: E.Mode; name: string }[] = [
   { id: "sim", name: "Sim the event" },
 ]
 
+const rounds = (n: number) => `${n} ${n === 1 ? "round" : "rounds"}`
+const TRAVEL: Record<E.Travel, string> = { home: "Near home.", region: "A drive away.", national: "A flight away.", abroad: "Abroad." }
+
 const nameOf = (c: E.Career, field: E.Golfer[], id: number) => (id === E.ME ? c.name : field[id] ? `${field[id].first} ${field[id].last}` : `Golfer ${id}`)
 const place = (pos: number, tied: boolean) => `${tied ? "T" : ""}${pos}`
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -105,9 +108,9 @@ export function CareerApp() {
                     <div>
                       <p className="font-medium">{s.career.name}</p>
                       <p className="nums text-sm text-muted-foreground">
-                        Season {s.career.season}, week {s.career.week} · index {E.fmtIndex(s.career.handicap)}
-                        {s.career.exit ? ` · ${s.career.exit.name}` : ""}
+                        Season {s.career.season}, week {s.career.week}, index {E.fmtIndex(s.career.handicap)}
                       </p>
+                      {s.career.exit && <p className="text-sm text-muted-foreground">{s.career.exit.name}</p>}
                     </div>
                     <div className="flex gap-2">
                       <Button
@@ -218,8 +221,10 @@ function Backups({ saves, onRestored }: { saves: Save[]; onRestored: () => Promi
                     <div>
                       <p className="font-medium">{name}</p>
                       <p className="nums text-sm text-muted-foreground">
-                        {local ? `Here: season ${local.career.season}, week ${local.career.week}` : "Not in this browser"} ·{" "}
-                        {remote ? `backed up ${stamp(Date.parse(remote.updated))}` : "not backed up"}
+                        {local ? `Here: season ${local.career.season}, week ${local.career.week}` : "Not in this browser"}
+                      </p>
+                      <p className="nums text-sm text-muted-foreground">
+                        {remote ? `Backed up ${stamp(Date.parse(remote.updated))}` : "Not backed up"}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -474,7 +479,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
           </button>
           <h1 className="wide text-3xl font-bold">{c.name}</h1>
           <p className="nums text-sm text-muted-foreground">
-            {c.country} · age {c.age} · season {c.season}, week {c.week} of {r.season.weeks} · {r.label}
+            Age {c.age}, {c.country}. Season {c.season}, week {c.week} of {r.season.weeks}, {r.label}.
           </p>
         </div>
         <dl className="nums grid grid-flow-col grid-rows-2 gap-x-6 gap-y-1 text-right">
@@ -563,9 +568,9 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
               .reverse()
               .slice(0, 30)
               .map((n, i) => (
-                <li key={i} className="grid grid-cols-[6rem_1fr] gap-3 text-sm">
+                <li key={i} className="grid gap-x-3 text-sm sm:grid-cols-[9rem_1fr]">
                   <span className="nums text-muted-foreground">
-                    S{n.season} · wk {n.week}
+                    Season {n.season}, week {n.week}
                   </span>
                   <span>{n.text}</span>
                 </li>
@@ -666,9 +671,10 @@ function Schedule({ c, onChange, onError }: { c: E.Career; onChange: (c: E.Caree
                 <TableCell className="align-top whitespace-normal">
                   <p className="font-medium">{name}</p>
                   <p className="text-xs text-muted-foreground">
-                    {E.COURSE_NAME[E.venue(s)]} · {s.event.rounds} rounds{s.event.match_play_after ? ", then match play" : ""} · field of {s.event.field} ·{" "}
-                    {s.event.travel}
-                    {s.event.team ? " · team" : ""}
+                    {rounds(E.specOf(s.event).rounds)}
+                    {s.event.match_play_after ? " of stroke play, then match play," : ""} at {E.COURSE_NAME[E.venue(s)]}, with a field
+                    of {s.event.field}. {TRAVEL[s.event.travel]}
+                    {s.event.team ? " A team event." : ""}
                   </p>
                   {!mode && !chk.ok && <p className="text-xs text-muted-foreground">{chk.reasons.join(" ")}</p>}
                 </TableCell>
@@ -728,7 +734,7 @@ function Results({ c, onOpen }: { c: E.Career; onOpen: (r: E.Result) => void }) 
           {[...c.results].reverse().map((r, i) => (
             <TableRow key={i}>
               <TableCell className="nums">
-                S{r.season} · wk {r.week}
+                Season {r.season}, week {r.week}
               </TableCell>
               <TableCell>
                 <Button variant="link" className="h-auto p-0" onClick={() => onOpen(r)}>
@@ -871,13 +877,13 @@ function Ending({ c, field, onLeave }: { c: E.Career; field: E.Golfer[] | null; 
   return (
     <main id="main" className="mx-auto grid w-full grid-cols-[minmax(0,1fr)] max-w-2xl gap-6 p-4 sm:p-8">
       <section aria-labelledby="end-title" className="plate-raised enter grid gap-4 p-6">
-        <p className="text-sm text-muted-foreground">
-          {c.name} · season {exit.season}, week {exit.week} · age {c.age}
-        </p>
         <h1 id="end-title" className="wide text-3xl font-bold">
           {exit.name}
         </h1>
         <p>{exit.detail}</p>
+        <p className="text-sm text-muted-foreground">
+          {c.name}, at {c.age}, in week {exit.week} of season {exit.season}.
+        </p>
         <dl className="nums grid grid-cols-2 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Final index</dt>
           <dd className="text-right">{E.fmtIndex(c.handicap)}</dd>
