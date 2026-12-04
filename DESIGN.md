@@ -356,6 +356,13 @@ error and selected (a chalk border plus a check or a label, never colour alone).
 - **Reduced motion:** plates cross-fade on opacity only; broadcast camera moves become
   cuts; the ball still flies (it is the information, not decoration); ambient sway in
   grass, trees and flags keeps its physics but drops to a still pose after the shot ends.
+- **The motion scan** (transitions-agent 0.11.2) scores 51. Its findings were read one by one:
+  menus, selects and the dialog already close in 150ms (`data-closed:duration-150`, which
+  it reads past to the 200 to 300ms enter); it takes the dialog and the sheet for dropdowns
+  that should grow from a trigger, where modals stay centred and the sheet slides from its
+  edge with `data-starting-style`; and it can't see the shared `DialogContent` animation
+  through the account and yardage-book dialogs. Its one true finding, a submenu growing
+  from its centre, is fixed. The tooltip it flags is never mounted.
 
 ## The course
 

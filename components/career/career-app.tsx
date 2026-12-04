@@ -681,7 +681,7 @@ function Schedule({ c, onChange, onError }: { c: E.Career; onChange: (c: E.Caree
                 <TableCell className="nums text-right align-top">{E.money(chk.cost)}</TableCell>
                 <TableCell className="align-top">
                   {mode ? (
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                       <Select value={mode} onValueChange={(v) => run(() => E.setMode(c, s.key, v as E.Mode))}>
                         <SelectTrigger size="sm" aria-label={`How you play the ${name}`}>
                           <SelectValue>{MODES.find((m) => m.id === mode)?.name}</SelectValue>
