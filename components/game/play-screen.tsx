@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useSearchParams } from "next/navigation"
 import { Game } from "@/game/play"
 import { eventConditions, eventTeeTime } from "@/game/conditions"
 import { GALLERY } from "@/game/audio"
@@ -31,8 +32,10 @@ function ownedByControl(t: EventTarget | null) {
 }
 
 // Client-only (loaded with ssr: false), so the environment can be read during the first render.
-function readEnv() {
-  const q = new URLSearchParams(window.location.search)
+// The query comes from the router, never window.location: after a client-side navigation the
+// address bar still shows the previous page while this first render runs, so a second visit to
+// /play in one session would otherwise boot free play instead of a career round or the weekly.
+function readEnv(q: Pick<URLSearchParams, "get" | "has">) {
   return {
     stats: q.has("stats"),
     seed: q.has("seed") ? Number(q.get("seed")) : undefined,
@@ -52,7 +55,8 @@ function readEnv() {
 export default function PlayScreen() {
   const canvas = React.useRef<HTMLCanvasElement>(null)
   const pad = React.useRef<HTMLDivElement>(null)
-  const [env] = React.useState(readEnv)
+  const query = useSearchParams()
+  const [env] = React.useState(() => readEnv(query))
   // One Game per mount; Strict Mode's remount gets a fresh one, because a disposed Game can't restart.
   const [game, setGame] = React.useState<Game | null>(null)
   const [back, setBack] = React.useState<{ href: string; label: string; note: string } | undefined>(undefined)

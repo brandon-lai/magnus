@@ -431,7 +431,11 @@ async function botRound({ holes = Infinity, tag = "", seedBase = 1000 } = {}) {
   let holed = 0
   for (let guard = 0; guard < 200; guard++) {
     const p = await waitFor(`(() => { const s = ${STATE}; return ["overview", "address", "holed", "round-over"].includes(s.phase) && s.phase })()`, 60000)
-    if (p === "round-over") break
+    if (p === "round-over") {
+      // The last hole goes straight to the round's end, with no holed phase of its own.
+      times.push({ hole: await js(`${STATE}.hole.number`), strokes: await js(`${STATE}.hole.strokes`), s: Math.round((Date.now() - t0) / 100) / 10 })
+      break
+    }
     if (p === "overview") {
       // The next hole of a multi-hole round opens on its overview.
       await sleep(1000)
