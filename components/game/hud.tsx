@@ -56,6 +56,43 @@ function toPin(s: GameState) {
 /** The holes pressure mode simmed for you before you take over on the 16th tee. */
 export type Carry = { strokes: number; par: number; holes: number }
 
+/** A career event's standings, ready to draw: the top of the board and your line. */
+export type Leaders = { title: string; rows: { id: number; place: string; name: string; score: number; me: boolean }[]; foot: string }
+
+function Leaderboard({ board, className }: { board: Leaders; className?: string }) {
+  return (
+    <table className={cn("w-full text-sm", className)}>
+      <caption className="wide px-3 pt-2 pb-1 text-left text-xs font-bold">{board.title}</caption>
+      <thead className="sr-only">
+        <tr>
+          <th scope="col">Position</th>
+          <th scope="col">Player</th>
+          <th scope="col">To par</th>
+        </tr>
+      </thead>
+      <tbody>
+        {board.rows.map((r) => (
+          <tr key={r.id} className={cn("border-t", r.me && "bg-hud-raised font-bold")}>
+            <td className="nums w-px py-1 pr-3 pl-3 whitespace-nowrap text-muted-foreground">{r.place}</td>
+            {/* max-w-0 with w-full lets a long name take the spare width and truncate. */}
+            <th scope="row" className="w-full max-w-0 truncate py-1 pr-2 text-left font-[inherit]">
+              {r.name}
+            </th>
+            <td className={cn("wide nums w-px py-1 pr-3 text-right whitespace-nowrap", r.score < 0 && "text-score-under")}>{parText(r.score)}</td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <tr className="border-t">
+          <td colSpan={3} className="px-3 py-1.5 text-xs text-muted-foreground">
+            {board.foot}
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  )
+}
+
 function ScoreBug({ s, meta, carry }: { s: GameState; meta: HoleMeta | null; carry?: Carry }) {
   const hs = s.hole
   if (!hs) return null
@@ -462,6 +499,13 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
 
 // --- the card ----------------------------------------------------------------------------------
 
+/** The round so far against par, with any simmed holes; a one-hole round is that hole. */
+function roundToPar(s: GameState, carry?: Carry) {
+  const c = s.card
+  if (!c) return 0
+  return c.scores.reduce((a, b) => a + b, 0) + (carry?.strokes ?? 0) - c.pars.slice(0, c.scores.length).reduce((a, b) => a + b, 0) - (carry?.par ?? 0)
+}
+
 function Card({ s, carry }: { s: GameState; carry?: Carry }) {
   const c = s.card
   if (!c || c.scores.length === 0) return null
@@ -528,7 +572,20 @@ function continueLabel(s: GameState) {
   return "Walk to the ball"
 }
 
-export function Hud({ game, showStats, back, carry }: { game: Game; showStats: boolean; back?: { href: string; label: string; note: string }; carry?: Carry }) {
+export function Hud({
+  game,
+  showStats,
+  back,
+  carry,
+  boards,
+}: {
+  game: Game
+  showStats: boolean
+  back?: { href: string; label: string; note: string }
+  carry?: Carry
+  /** A career round's leaderboards: before this round (shown on each tee) and after it. */
+  boards?: { tee?: Leaders; end?: Leaders }
+}) {
   const s = useGame(game)
   const [help, setHelp] = React.useState(false)
   const [setupOpen, setSetupOpen] = React.useState(false)
@@ -580,6 +637,12 @@ export function Hud({ game, showStats, back, carry }: { game: Game; showStats: b
       {/* top-left: the score bug */}
       <div className="absolute top-2 left-2 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2 sm:top-4 sm:left-4">
         {hs && s.phase !== "loading" && <ScoreBug s={s} meta={meta} carry={carry} />}
+        {/* On each tee, the broadcast's leaderboard graphic; phones get it at the end of the round. */}
+        {address && hs && hs.strokes === 0 && boards?.tee && (
+          <section aria-label="Leaderboard" className="plate pointer-events-auto hidden w-64 overflow-hidden sm:block">
+            <Leaderboard board={boards.tee} />
+          </section>
+        )}
         {/* phones: the shot plate and setup live in a bottom sheet */}
         {address && (
           <Sheet>
@@ -732,11 +795,15 @@ export function Hud({ game, showStats, back, carry }: { game: Game; showStats: b
       {/* round over */}
       {s.phase === "round-over" && hs && (
         <CenterBottom>
-          <section aria-labelledby="over-title" className="plate-raised enter pointer-events-auto grid w-full max-w-lg gap-4 p-6">
-            <h2 id="over-title" className={cn("wide text-3xl font-bold", hs.strokes < hs.par && "text-score-under")}>
+          <section
+            aria-labelledby="over-title"
+            className="plate-raised enter pointer-events-auto grid max-h-[calc(100dvh-1.5rem)] w-full max-w-lg gap-4 overflow-y-auto overscroll-contain p-6 sm:max-h-[calc(100dvh-3rem)]"
+          >
+            <h2 id="over-title" className={cn("wide text-3xl font-bold", roundToPar(s, carry) < 0 && "text-score-under")}>
               {s.card && s.card.scores.length === 1 ? scoreName(hs.strokes, hs.par) : "Round complete"}
             </h2>
             <Card s={s} carry={carry} />
+            {boards?.end && <Leaderboard board={boards.end} className="-mx-3 w-[calc(100%+1.5rem)]" />}
             {back ? (
               <div className="grid gap-3">
                 <p role="status" className="text-sm text-muted-foreground">

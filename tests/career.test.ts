@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { Sim } from "@/lib/sim/wasm"
 import {
-  advance, calendar, COURSE_NAME, entryCheck, enter, ME, newCareer, PARS, rankingPoints, RULESETS, simmedPar, turnPro, venue,
+  advance, calendar, COURSE_NAME, entryCheck, enter, ME, newCareer, PARS, rankingPoints, RULESETS, simmedPar, standings, turnPro, venue,
   type Career, type CourseId, type Golfer,
 } from "@/lib/career/engine"
 import { BLOCKED_NAMES } from "./fixtures/blocked-sample"
@@ -97,6 +97,24 @@ describe("career", () => {
     // Played rounds well under your index pull it down.
     expect(out.career.handicap).toBeLessThan(c.handicap)
     expect(out.career.fatigue).toBeGreaterThan(c.fatigue)
+  })
+
+  it("the leaderboard mid-event shows the scores the final board will", () => {
+    let c = newCareer({ name: "Test Player", country: "United States", seed: 3 })
+    const club = calendar(c).find((s) => s.event.id === "club-champ")!
+    c = enter(c, club.key, "all")
+    while (c.week < club.week) c = advance(c, sim, field).career
+    const st = standings(c, sim, field, { [club.key]: [66] }, club.key, 1)!
+    const final = advance(c, sim, field, { [club.key]: [66, 67, 65] }).boards.find((b) => b.slot.key === club.key)!.board
+    expect(st.rows.length).toBe(final.lines.length)
+    expect(st.rows.find((r) => r.id === ME)!.to_par).toBe(66 - 72)
+    for (const r of st.rows) {
+      expect(r.to_par).toBe(final.lines.find((l) => l.id === r.id)!.rounds[0] - 72)
+      expect(r.pos).toBe(1 + st.rows.filter((u) => u.to_par < r.to_par).length)
+    }
+    expect(standings(c, sim, field, {}, "no-such-event@1", 1)).toBeNull()
+    expect(st.final).toBe(false)
+    expect(standings(c, sim, field, { [club.key]: [66, 67, 65] }, club.key, 3)!.final).toBe(true)
   })
 
   it("turning pro ends the amateur career with the stage you earned", () => {

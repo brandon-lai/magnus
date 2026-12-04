@@ -4,10 +4,11 @@ import * as React from "react"
 import { Game } from "@/game/play"
 import { eventConditions, eventTeeTime } from "@/game/conditions"
 import { GALLERY } from "@/game/audio"
-import { Hud, NoGpu, type Carry } from "./hud"
+import { Hud, NoGpu, type Carry, type Leaders } from "./hud"
 import * as E from "@/lib/career/engine"
 import { loadSave, writeSave } from "@/lib/career/store"
 import { courseById } from "@/lib/courses"
+import { fieldFor, loadSim } from "@/lib/sim/browser"
 import { checkRound, fetchSetup, newRound, pruneRounds, saveRound } from "@/lib/weekly/client"
 import { parText } from "./format"
 
@@ -56,6 +57,7 @@ export default function PlayScreen() {
   const [game, setGame] = React.useState<Game | null>(null)
   const [back, setBack] = React.useState<{ href: string; label: string; note: string } | undefined>(undefined)
   const [carry, setCarry] = React.useState<Carry | undefined>(undefined)
+  const [boards, setBoards] = React.useState<{ tee?: Leaders; end?: Leaders }>({})
   const [bootErr, setBootErr] = React.useState<{ text: string; href: string; label: string } | null>(null)
 
   React.useEffect(() => {
@@ -92,6 +94,38 @@ export default function PlayScreen() {
         const base = pressure ? E.pressureBase(c, key, round) : 0
         const teeTime = eventTeeTime(seed, round) + (pressure ? 3.75 : 0)
         if (pressure) setCarry({ strokes: base, par: E.simmedPar(E.venue(slot)), holes: 15 })
+        // The leaderboard graphic: the event's standings after a given round, top five and you.
+        const short = (name: string) => {
+          const [first, ...rest] = name.trim().split(/\s+/)
+          return rest.length ? `${first[0]}. ${rest.join(" ")}` : first
+        }
+        const leaders = async (played: E.Played, after: number): Promise<Leaders | undefined> => {
+          const sim = await loadSim()
+          const field = fieldFor(sim, c.seed)
+          const st = E.standings(c, sim, field, played, key, after)
+          if (!st) return undefined
+          const top = st.rows.slice(0, 5)
+          const me = st.rows.find((r) => r.id === E.ME)
+          const foot = [`${st.rows.length} players`]
+          if (st.qualify !== null) foot.push(`top ${st.qualify} reach match play`)
+          else if (st.cut !== null) foot.push(`cut at ${parText(st.cut)}`)
+          return {
+            title: st.final ? "Final leaderboard" : st.qualify !== null ? `Stroke play after round ${after}` : `Leaderboard after round ${after}`,
+            rows: (me && !top.includes(me) ? [...top, me] : top).map((r) => ({
+              id: r.id,
+              place: `${r.tied ? "T" : ""}${r.pos}`,
+              name: r.id === E.ME ? short(c.name) : field[r.id] ? `${field[r.id].first[0]}. ${field[r.id].last}` : `Golfer ${r.id}`,
+              score: r.to_par,
+              me: r.id === E.ME,
+            })),
+            foot: foot.join(" · "),
+          }
+        }
+        if (round > 1) {
+          void leaders(save.played, round - 1)
+            .then((tee) => !dead && tee && setBoards((b) => ({ ...b, tee })))
+            .catch(() => {})
+        }
         opts = {
           kind: "career",
           course,
@@ -110,7 +144,10 @@ export default function PlayScreen() {
             const played = { ...save.played, [key]: [...(save.played[key] ?? [])] }
             played[key][round - 1] = score
             void writeSave(c, played)
-              .then(() => setBack({ href, label: "Back to your career", note: `Saved: ${score} for the round${entry.mode === "pressure" ? ` (${strokes} on 16 to 18)` : ""}.` }))
+              .then(() => {
+                setBack({ href, label: "Back to your career", note: `Saved: ${score} for the round${entry.mode === "pressure" ? ` (${strokes} on 16 to 18)` : ""}.` })
+                return leaders(played, round).then((end) => !dead && end && setBoards((b) => ({ ...b, end })))
+              })
               .catch((e) => setBack({ href, label: "Back to your career", note: `Couldn't save the round: ${e instanceof Error ? e.message : String(e)}` }))
           },
         }
@@ -232,7 +269,7 @@ export default function PlayScreen() {
       <canvas ref={canvas} className="absolute inset-0 block size-full" aria-hidden />
       {/* The swing pad: the whole picture on wider screens, the lower half on phones. */}
       <div ref={pad} data-swing-pad className="absolute inset-x-0 top-0 bottom-0 touch-none max-sm:top-1/2" aria-hidden />
-      {game && <Hud game={game} showStats={env.stats} back={back} carry={carry} />}
+      {game && <Hud game={game} showStats={env.stats} back={back} carry={carry} boards={boards} />}
       {bootErr && (
         <div className="absolute inset-0 grid place-items-center bg-background p-4">
           <div role="alert" className="plate grid max-w-md gap-3 p-4 text-sm">

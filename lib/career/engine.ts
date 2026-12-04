@@ -694,6 +694,45 @@ export function pressureBase(c: Career, key: string, round: number) {
 /** Par of the holes pressure mode sims for you (1 to 15) at a course. */
 export const simmedPar = (id: CourseId) => PARS[id].slice(0, 15).reduce((a, b) => a + b, 0)
 
+export type Standing = { id: number; pos: number; tied: boolean; to_par: number }
+/** `final`: the event's last stroke-play round is in; `qualify`: how many reach match play. */
+export type Standings = { after: number; rows: Standing[]; cut: number | null; final: boolean; qualify: number | null }
+
+/**
+ * Your event's leaderboard after `after` rounds, for the broadcast graphic in a career round.
+ * Your unplayed rounds go to the sim as None, and the sim draws the field's numbers the same
+ * either way (event.rs), so these are the scores the event's final board will show. Null when
+ * the event isn't this week's or the sim can't run it.
+ */
+export function standings(c: Career, sim: Sim, field: Golfer[], played: Played, key: string, after: number): Standings | null {
+  const slot = calendar(c).find((s) => s.key === key)
+  if (!slot || slot.week !== c.week) return null
+  const spec = specOf(slot.event)
+  if (after < 1 || after > spec.rounds) return null
+  const mine = Array.from({ length: spec.rounds }, (_, i) => played[key]?.[i] ?? null)
+  let board: Board | undefined
+  try {
+    board = advance(c, sim, field, { ...played, [key]: mine }).boards.find((b) => b.slot.key === key)?.board
+  } catch {
+    return null
+  }
+  if (!board) return null
+  // Players who missed an earlier cut have no score for the later rounds and drop off.
+  const totals = board.lines
+    .filter((l) => l.rounds.length >= after)
+    .map((l) => ({ id: l.id, to_par: l.rounds.slice(0, after).reduce((a, b) => a + b, 0) - spec.par * after }))
+  const rows = totals
+    .map((t) => ({ ...t, pos: 1 + totals.filter((u) => u.to_par < t.to_par).length, tied: totals.filter((u) => u.to_par === t.to_par).length > 1 }))
+    .sort((a, b) => a.pos - b.pos || a.id - b.id)
+  return {
+    after,
+    rows,
+    cut: after >= spec.cut_after ? board.cut_line : null,
+    final: after === spec.rounds && !spec.match_play,
+    qualify: spec.match_play ? spec.bracket : null,
+  }
+}
+
 /** The holes you play for one round of an event in a given mode. */
 export const holesFor = (mode: Mode) => (mode === "pressure" ? [16, 17, 18] : Array.from({ length: 18 }, (_, i) => i + 1))
 

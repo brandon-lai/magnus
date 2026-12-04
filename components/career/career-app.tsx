@@ -2,8 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { SIM_URL } from "@/lib/assets"
-import { Sim } from "@/lib/sim/wasm"
+import { loadSim, fieldFor } from "@/lib/sim/browser"
+import type { Sim } from "@/lib/sim/wasm"
 import * as E from "@/lib/career/engine"
 import { deleteSave, listSaves, loadSave, putSave, writeSave, type Save } from "@/lib/career/store"
 import { backUp, deleteBackup, fetchBackup, getKey, listBackups, type Backup } from "@/lib/account/client"
@@ -26,20 +26,6 @@ const MODES: { id: E.Mode; name: string }[] = [
   { id: "pressure", name: "Pressure holes" },
   { id: "sim", name: "Sim the event" },
 ]
-
-let simP: Promise<Sim> | null = null
-const loadSim = () =>
-  (simP ??= fetch(SIM_URL)
-    .then((r) => {
-      if (!r.ok) throw new Error(`Couldn't load the sim (${r.status}).`)
-      return r.arrayBuffer()
-    })
-    .then((b) => Sim.load(b)))
-const fields = new Map<number, E.Golfer[]>()
-const fieldFor = (sim: Sim, seed: number) => {
-  if (!fields.has(seed)) fields.set(seed, sim.call<E.Golfer[]>({ cmd: "field", seed }))
-  return fields.get(seed)!
-}
 
 const nameOf = (c: E.Career, field: E.Golfer[], id: number) => (id === E.ME ? c.name : field[id] ? `${field[id].first} ${field[id].last}` : `Golfer ${id}`)
 const place = (pos: number, tied: boolean) => `${tied ? "T" : ""}${pos}`
