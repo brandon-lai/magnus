@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { useSyncExternalStore } from "react"
 import {
-  ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, EyeIcon, FootprintsIcon, Loader2Icon, MenuIcon, MinusIcon,
+  ArrowUpIcon, BookOpenIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, EyeIcon, FootprintsIcon, Loader2Icon, MenuIcon, MinusIcon,
   PlusIcon, RotateCcwIcon, ScanEyeIcon, SlidersHorizontalIcon, TriangleAlertIcon, WavesIcon,
 } from "lucide-react"
 import type { Difficulty, Game, GameState, HoleMeta } from "@/game/play"
@@ -27,6 +27,7 @@ import { ScoreMark } from "./score-mark"
 import { Readout, outcomeLine } from "./readout"
 import { Strobe } from "./strobe"
 import { TRACE_CSS } from "@/game/layout"
+import { YardageBook } from "./book"
 
 export function useGame(game: Game) {
   return useSyncExternalStore(game.subscribe, game.get, game.get)
@@ -419,7 +420,7 @@ export function HowToSwing() {
         <ul className="grid gap-1 text-muted-foreground">
           <li><Kbd>←</Kbd> <Kbd>→</Kbd> aim (hold <Kbd>Shift</Kbd> for 5°)</li>
           <li><Kbd>[</Kbd> <Kbd>]</Kbd> change club</li>
-          <li><Kbd>P</Kbd> practice swings · <Kbd>L</Kbd> look at the lie · <Kbd>F</Kbd> first person</li>
+          <li><Kbd>P</Kbd> practice swings · <Kbd>L</Kbd> look at the lie · <Kbd>B</Kbd> yardage book · <Kbd>F</Kbd> first person</li>
           <li>On the green: <Kbd>C</Kbd> crouch behind the ball · <Kbd>W</Kbd> walk the line</li>
           <li><Kbd>Enter</Kbd> walk on</li>
         </ul>
@@ -618,8 +619,13 @@ export function Hud({
   const s = useGame(game)
   const [help, setHelp] = React.useState(false)
   const [setupOpen, setSetupOpen] = React.useState(false)
+  // The phone's club-and-setup sheet closes when the book opens over it: two modals stacked
+  // as siblings would both take the same Escape.
+  const [sheet, setSheet] = React.useState(false)
   const meta = s.holes.find((h) => h.number === s.hole?.number) ?? null
   const address = s.phase === "address"
+  // A sheet left open never comes back by itself at the next address.
+  if (!address && sheet) setSheet(false)
   const hs = s.hole
   const club = s.setup.club
 
@@ -634,6 +640,20 @@ export function Hud({
         <EyeIcon aria-hidden data-icon="inline-start" />
         Look at the lie
       </Toggle>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-12 gap-1 text-[0.8rem] has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5"
+        aria-haspopup="dialog"
+        disabled={!address || s.swinging}
+        onClick={() => {
+          setSheet(false)
+          game.setBook(true)
+        }}
+      >
+        <BookOpenIcon aria-hidden data-icon="inline-start" />
+        Yardage book
+      </Button>
       {hs && onGreen(hs.ball) && (
         <>
           <Toggle size="sm" variant="outline" pressed={s.look === "crouch"} onPressedChange={() => game.setLook("crouch")} disabled={!address}>
@@ -686,7 +706,7 @@ export function Hud({
         )}
         {/* phones: the shot plate and setup live in a bottom sheet */}
         {address && (
-          <Sheet>
+          <Sheet open={sheet} onOpenChange={setSheet}>
             <SheetTrigger
               render={
                 <Button variant="secondary" className="pointer-events-auto bg-hud shadow-border sm:hidden">
@@ -918,6 +938,8 @@ export function Hud({
       )}
 
       {showStats && <StatsPlate s={s} />}
+
+      <YardageBook game={game} s={s} />
 
       <Dialog open={help} onOpenChange={setHelp}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto overscroll-contain">

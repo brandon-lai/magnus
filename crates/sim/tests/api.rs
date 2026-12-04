@@ -206,3 +206,71 @@ fn the_reads_answer_through_the_door() {
     let long = pace(0.5);
     assert!(short > 0.5 && long > short * 1.5, "a longer stroke rolls further: {short} {long}");
 }
+
+#[test]
+fn the_yardage_book_agrees_with_the_ground() {
+    // The book is traced from the sim's own fields, so every line in it sits where the ball
+    // finds it: the green's edge on the green's edge, the fairway's line on the fairway's
+    // edge, each contour at its height, and every fall arrow pointing downhill.
+    let spec = fixture();
+    let mut e = Engine::new();
+    call(&mut e, json!({"cmd": "load_course", "course": spec.clone()}));
+    let course = Course::new(spec);
+    let p2 = |v: &Value| [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()];
+    let pts = |v: &Value| v.as_array().unwrap().iter().map(p2).collect::<Vec<_>>();
+    for n in [1u32, 3] {
+        let b = call(&mut e, json!({"cmd": "book", "course": "fixture", "hole": n}));
+        assert!(b.get("error").is_none(), "{b}");
+        let h = course.hole(n).unwrap();
+        let axis = p2(&b["axis"]);
+        assert!(axis[0] > 0.99, "the fixture plays east: {axis:?}");
+
+        for p in pts(&b["green"]) {
+            assert!(h.green_sdf(p).abs() < 0.02, "hole {n}: green edge {p:?} is {} off", h.green_sdf(p));
+        }
+        for p in pts(&b["collar"]) {
+            assert!((h.green_sdf(p) - 1.0).abs() < 0.02, "hole {n}: fringe edge {p:?} is {} off", h.green_sdf(p) - 1.0);
+        }
+        let fairways = b["fairways"].as_array().unwrap();
+        assert_eq!(fairways.is_empty(), n == 3, "hole {n}: only the par 4 has a fairway");
+        for l in fairways {
+            for p in pts(l) {
+                assert!(h.fairway_sdf(p).abs() < 0.02, "hole {n}: fairway edge {p:?} is {} off", h.fairway_sdf(p));
+            }
+        }
+        let rough = b["rough"].as_array().unwrap();
+        assert!(!rough.is_empty(), "hole {n}: the rough has an edge");
+        for l in rough {
+            for p in pts(l) {
+                assert!(h.rough_sdf(p).abs() < 0.02, "hole {n}: rough edge {p:?} is {} off", h.rough_sdf(p));
+            }
+        }
+        assert_eq!(b["bunkers"].as_array().unwrap().len(), 1);
+        assert_eq!(b["tees"].as_array().unwrap().len(), 2);
+
+        let contours = b["contours"].as_array().unwrap();
+        assert!(contours.len() >= 3, "hole {n}: a tilted green crosses several 5 cm levels");
+        for c in contours {
+            let level = c["h"].as_f64().unwrap();
+            for p in pts(&c["pts"]) {
+                if h.green_sdf(p) < 1.0 {
+                    let d = h.height(p[0], p[1]) - level;
+                    assert!(d.abs() < 0.01, "hole {n}: contour {level} at {p:?} is {d} off");
+                }
+            }
+        }
+        let arrows = b["arrows"].as_array().unwrap();
+        assert!(arrows.len() > 20, "hole {n}: {} arrows", arrows.len());
+        for a in arrows {
+            let (p, f) = (p2(&a["p"]), p2(&a["fall"]));
+            if a["slope"].as_f64().unwrap() > 0.0015 {
+                let ahead = h.height(p[0] + f[0] * 0.3, p[1] + f[1] * 0.3);
+                let behind = h.height(p[0] - f[0] * 0.3, p[1] - f[1] * 0.3);
+                assert!(ahead < behind, "hole {n}: the arrow at {p:?} points uphill");
+            }
+        }
+        let (hi, lo) = (p2(&b["high"]), p2(&b["low"]));
+        assert!(h.green_sdf(hi) < 0.0 && h.green_sdf(lo) < 0.0, "hole {n}: high and low are on the green");
+        assert!(h.height(hi[0], hi[1]) > h.height(lo[0], lo[1]) + 0.05, "hole {n}: the high point is higher");
+    }
+}

@@ -499,6 +499,45 @@ impl Region {
     pub fn contains(&self, p: P2) -> bool {
         self.sdf(p) < 0.0
     }
+
+    /// Points around the edge, counter-clockwise in (x, z), about `step` metres apart, for
+    /// drawing (the yardage book). `offset` moves a blob's or capsule's edge outward the way
+    /// `sdf` measures it (a blob's fringe is the iso-line sdf = offset); a polygon ignores it.
+    pub fn outline(&self, step: f64, offset: f64) -> Vec<P2> {
+        let step = step.max(0.05);
+        match &self.kind {
+            RegionKind::Blob { c, rx, rz, cr, sr, wob, w } => {
+                let n = clamp(crate::math::TAU * rx.max(*rz) * (1.0 + wob.abs()) / step, 24.0, 720.0) as usize;
+                let grow = offset / rx.min(*rz);
+                (0..n)
+                    .map(|i| {
+                        // `sdf` takes the wobble at the angle in the unit circle the ellipse
+                        // maps to, so the edge is rho = edge(th) there.
+                        let th = crate::math::TAU * i as f64 / n as f64;
+                        let e = if *wob != 0.0 { 1.0 + wob * w.at(th) } else { 1.0 } + grow;
+                        let qx = rx * e * cos(th);
+                        let qz = rz * e * sin(th);
+                        [c[0] + qx * cr - qz * sr, c[1] + qx * sr + qz * cr]
+                    })
+                    .collect()
+            }
+            RegionKind::Poly { pts } => pts.clone(),
+            RegionKind::Cap { a, b, r } => {
+                let r = r + offset;
+                let d = sub(*b, *a);
+                let base = atan2(d[1], d[0]);
+                let k = clamp(crate::math::PI * r / step, 8.0, 64.0) as usize;
+                let mut out = Vec::with_capacity(2 * k + 2);
+                for (end, from) in [(*b, base - 0.5 * crate::math::PI), (*a, base + 0.5 * crate::math::PI)] {
+                    for i in 0..=k {
+                        let t = from + crate::math::PI * i as f64 / k as f64;
+                        out.push([end[0] + r * cos(t), end[1] + r * sin(t)]);
+                    }
+                }
+                out
+            }
+        }
+    }
 }
 
 /// Exact signed distance to a polygon (after Inigo Quilez, "2D distance functions").
@@ -858,7 +897,49 @@ impl Hole {
         self.green_c
     }
 
-    fn fairway_sdf(&self, p: P2) -> f64 {
+    /// The green's prepared shape (the yardage book draws its edge and fringe from it).
+    pub fn green_region(&self) -> &Region {
+        &self.green
+    }
+
+    pub fn bunker_regions(&self) -> impl Iterator<Item = &Region> {
+        self.bunkers.iter().map(|b| &b.r)
+    }
+
+    /// Water bodies, in the spec's order (so `spec.water[i].sea` belongs to the i-th).
+    pub fn water_regions(&self) -> impl Iterator<Item = &Region> {
+        self.water.iter().map(|w| &w.r)
+    }
+
+    pub fn area_regions(&self) -> &[(Region, Surface)] {
+        &self.areas
+    }
+
+    /// Each teeing ground's corners, squared up with its line to the green.
+    pub fn tee_corners(&self) -> Vec<[P2; 4]> {
+        self.tees
+            .iter()
+            .map(|t| {
+                let (f, n) = (t.f, [-t.f[1], t.f[0]]);
+                let at = |a: f64, b: f64| [t.c[0] + f[0] * a + n[0] * b, t.c[1] + f[1] * a + n[1] * b];
+                [at(-t.half_len, -t.half_wid), at(t.half_len, -t.half_wid), at(t.half_len, t.half_wid), at(-t.half_len, t.half_wid)]
+            })
+            .collect()
+    }
+
+    /// Negative where `surface_raw` gives mown ground (fairway, rough, tee or green) and
+    /// positive where the course's outer ground (fescue, heather, desert) takes over, before
+    /// bunkers, water and authored areas are laid on top. Its zero line is the rough's edge.
+    pub fn rough_sdf(&self, p: P2) -> f64 {
+        let near_tee = self
+            .tees
+            .iter()
+            .map(|t| len(sub(p, t.c)) - t.half_len.max(t.half_wid))
+            .fold(1e9, f64::min);
+        (self.fairway_sdf(p) - self.spec.rough).min(self.green.sdf(p) - COLLAR - self.spec.rough).min(near_tee - 8.0)
+    }
+
+    pub fn fairway_sdf(&self, p: P2) -> f64 {
         let mut best = 1e9f64;
         for f in &self.spec.fairways {
             let n = f.spine.len();

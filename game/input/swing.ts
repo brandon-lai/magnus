@@ -60,6 +60,8 @@ class Tracker {
 
 export class SwingInput {
   enabled = false
+  /** Set while something covers the course (the yardage book): no stroke may start. */
+  held = false
   private tr: Tracker | null = null
   private origin = { x: 0, y: 0 }
   private unit = 200
@@ -134,7 +136,7 @@ export class SwingInput {
   // --- mouse, pen and touch ---------------------------------------------------------------
 
   private down = (e: PointerEvent) => {
-    if (!this.enabled || this.tr || e.button > 0) return
+    if (!this.enabled || this.held || this.tr || e.button > 0) return
     e.preventDefault()
     this.pointerId = e.pointerId
     try {
@@ -181,7 +183,7 @@ export class SwingInput {
 
   private poll = () => {
     this.raf = requestAnimationFrame(this.poll)
-    if (this.enabled) this.readPad()
+    if (this.enabled && (!this.held || this.tr)) this.readPad()
   }
 
   /** Read the pad once: start a swing when the stick is pulled back, or add a sample to one. */
@@ -212,7 +214,7 @@ export class SwingInput {
   // --- keyboard: hold Space to take it back, release to swing -----------------------------
 
   private kdown = (e: KeyboardEvent) => {
-    if (!this.enabled || e.code !== "Space" || e.repeat) return
+    if (!this.enabled || this.held || e.code !== "Space" || e.repeat) return
     const t = e.target as HTMLElement | null
     if (t && (t.closest("input, textarea, select, button, [role='slider'], [role='menuitem']") || t.isContentEditable)) return
     if (this.tr) return

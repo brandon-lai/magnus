@@ -273,6 +273,30 @@ export type CourseSpec = {
 
 export type HoleInfo = { spec: HoleSpec; trees: Tree[]; pins: P2[]; green_c: P2; h_max: number; tree_top: number }
 
+/** The yardage book (crates/sim/src/book.rs): the hole's plan and its green's contours, traced
+ * from the same fields the ball plays on. World x/z metres. */
+export type Book = {
+  /** Unit, tees to green: the book draws it up the page. */
+  axis: P2
+  fairways: P2[][]
+  /** Loops around the mown ground; outside them is the course's outer ground. */
+  rough: P2[][]
+  green: P2[]
+  /** The fringe's outer edge. */
+  collar: P2[]
+  tees: [P2, P2, P2, P2][]
+  bunkers: P2[][]
+  water: { pts: P2[]; sea: boolean }[]
+  areas: { pts: P2[]; surface: Surface }[]
+  bounds: P2[]
+  contours: { h: number; pts: P2[]; closed: boolean }[]
+  contour_m: number
+  /** Downhill (unit, zero where flat) and rise over run, on a two-yard grid. */
+  arrows: { p: P2; fall: P2; slope: number }[]
+  high: P2
+  low: P2
+}
+
 export type ShotStep = { t: number; p: V3; done: boolean; events: ShotEvent[] }
 
 export type ShotFinish = {

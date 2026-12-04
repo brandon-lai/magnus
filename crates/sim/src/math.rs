@@ -69,6 +69,10 @@ pub fn floor(x: f64) -> f64 {
     libm::floor(x)
 }
 #[inline]
+pub fn ceil(x: f64) -> f64 {
+    libm::ceil(x)
+}
+#[inline]
 pub fn hypot2(a: f64, b: f64) -> f64 {
     sqrt(a * a + b * b)
 }

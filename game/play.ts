@@ -14,7 +14,7 @@ import { Sound, type Level } from "./audio"
 import { walkTheLine, type LineRead } from "./read"
 import type {
   Analysis, Ball, CaddieRead, Card, ClubId, Conditions, CourseSpec, Delivered, Device, HoleInfo, HoleState, P2, Prepared,
-  Player, PuttLine, PuttRead, Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, Trail, V3,
+  Player, PuttLine, PuttRead, Sample, Setup, ShotFinish, ShotInput, ShotStep, SwingFault, Trace, Trail, V3, Book,
 } from "./types"
 import { BAG, MS_TO_MPH } from "./types"
 
@@ -95,6 +95,10 @@ export type GameState = {
   look: Look
   /** What walking the line told the player's feet (while `look` is "line"). */
   lineRead: LineRead | null
+  /** The yardage book is open (address only; no stroke can start while it is). */
+  book: boolean
+  /** This hole's book, once drawn ("failed" if the sim couldn't draw it). */
+  yardage: Book | "failed" | null
   sound: Level
   stats: Stats
 }
@@ -165,6 +169,7 @@ export class Game {
   /** sim is the worker round trip; work is the part of it spent computing inside the worker. */
   private latencyParts: { queue: number; window: number; sim: number; work: number; frame: number }[] = []
   private holeLoads: ({ hole: number; ms: number } & HoleLoad)[] = []
+  private readonly books = new Map<number, Promise<Book>>()
   private frameTimes: number[] = []
   private statT = 0
   private seed: number
@@ -234,6 +239,8 @@ export class Game {
       firstPerson: false,
       look: null,
       lineRead: null,
+      book: false,
+      yardage: null,
       sound: this.sound.level,
       stats: { fps: 0, frameMs: 0, gpuMs: null, ratio: 1, physicsMs: 0, physicsMax: 0, latencyMs: null, backend: null },
     }
@@ -249,6 +256,11 @@ export class Game {
     }
   }
   private set(p: Partial<GameState>) {
+    // The book is read at address: anything that moves the game on closes it.
+    if (p.phase && p.phase !== "address" && this.s.book) {
+      p = { ...p, book: false }
+      if (this.input) this.input.held = false
+    }
     this.s = { ...this.s, ...p }
     for (const l of this.listeners) l()
   }
@@ -319,7 +331,7 @@ export class Game {
     const sim = this.sim!
     const world = this.world!
     this.flight = null
-    this.set({ phase: "loading", stage: "Reading the hole", hole: state, pin, lastShot: null, look: null, lineRead: null, puttRead: null })
+    this.set({ phase: "loading", stage: "Reading the hole", hole: state, pin, lastShot: null, look: null, lineRead: null, puttRead: null, yardage: null })
     const t0 = performance.now()
     const info = await sim.call<HoleInfo>({ cmd: "hole_info", course: this.course.id, hole: state.number })
     const load = await world.loadHole(sim, this.course, info, this.lite, (stage) => this.set({ stage }))
@@ -341,6 +353,8 @@ export class Game {
     world.cutNow()
     this.set({ phase: "overview", info, hole: state, pin, aim, stage: "" })
     this.placeGolfer(standardSetup(state.par >= 4 ? "Driver" : "Iron7", this.player.left_handed))
+    // Drawn now, during the flyover, so the book opens at once with its pages in place.
+    this.readBook(state.number)
   }
 
   setTeeTime(hours: number) {
@@ -584,6 +598,39 @@ export class Game {
     this.set({ look, lineRead })
     this.frame(false)
     if (this.reduced) world.cutNow()
+  }
+
+  /** Open or close the yardage book. It opens at address, and holds the swing while open. */
+  setBook(open: boolean) {
+    const hs = this.s.hole
+    const sim = this.sim
+    if (open && (this.s.phase !== "address" || this.s.swinging || this.input?.active || !hs || !sim)) return
+    if (this.input) this.input.held = open
+    this.set({ book: open })
+    if (!open || !hs) return
+    if (this.s.yardage === "failed") this.set({ yardage: null })
+    if (this.s.yardage === null) this.readBook(hs.number)
+  }
+
+  /** The book's geometry for a hole, computed once in the worker and kept. */
+  private readBook(n: number) {
+    const sim = this.sim
+    if (!sim) return
+    let p = this.books.get(n)
+    if (!p) {
+      p = sim.call<Book>({ cmd: "book", course: this.course.id, hole: n })
+      this.books.set(n, p)
+    }
+    p.then(
+      (b) => {
+        if (this.s.hole?.number === n) this.set({ yardage: b })
+      },
+      (e) => {
+        console.warn("book", e)
+        this.books.delete(n)
+        if (this.s.hole?.number === n) this.set({ yardage: "failed" })
+      },
+    )
   }
 
   // --- the swing --------------------------------------------------------------------------

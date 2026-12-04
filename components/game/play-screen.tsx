@@ -258,6 +258,11 @@ export default function PlayScreen() {
           if (!at) return
           game.setLook("line")
           break
+        case "b":
+        case "B":
+          if (!at || s.swinging) return
+          game.setBook(!s.book)
+          break
         case "f":
         case "F":
           game.setFirstPerson(!s.firstPerson)

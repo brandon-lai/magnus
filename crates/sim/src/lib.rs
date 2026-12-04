@@ -13,6 +13,7 @@
 pub mod aero;
 pub mod api;
 pub mod atmos;
+pub mod book;
 pub mod bot;
 pub mod caddie;
 pub mod calibration;

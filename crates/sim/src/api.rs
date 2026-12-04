@@ -29,6 +29,8 @@ enum Cmd {
     Version,
     LoadCourse { course: CourseSpec },
     HoleInfo { course: String, hole: u32 },
+    /// The yardage book (book.rs): the hole's plan and its green's contours. Display only.
+    Book { course: String, hole: u32 },
     RoundStart { course: String, holes: Vec<u32>, tee: Option<String>, conditions: Conditions, player: Player, seed: u64 },
     ShotBegin { input: ShotInput },
     ShotStep { t: f64 },
@@ -173,6 +175,10 @@ impl Engine {
                 let pins: Vec<P2> = (0..4).map(|d| h.pin(d)).collect();
                 json!({ "spec": h.spec, "trees": h.trees, "pins": pins, "green_c": h.green_center(),
                         "h_max": h.h_max, "tree_top": h.tree_top })
+            }
+            Cmd::Book { course, hole } => {
+                let Some(h) = self.course(&course).and_then(|c| c.hole(hole)) else { return err("no such hole") };
+                json!(crate::book::book(h))
             }
             Cmd::RoundStart { course, holes, tee, conditions, player, seed } => {
                 let Some(c) = self.course(&course) else { return err("course not loaded") };

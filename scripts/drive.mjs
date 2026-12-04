@@ -23,6 +23,9 @@
 //            preview, the slope grid, the caddie's read, crouching and walking the line,
 //            practice putts until their pace matches the caddie's, and that putt, measuring
 //            the ball's height as it rolls. BOTSEED=n picks the scripted approach (default 2000).
+//   book     the yardage book at each difficulty: on the tee (both pages), before the second
+//            shot, and on the green; opened with B (or, on a phone, from the club-and-setup
+//            sheet) and closed with Escape; Space held with it open must not swing.
 //
 // Input: DEVICE=mouse (Input.dispatchMouseEvent), touch (Input.dispatchTouchEvent) or
 // gamepad (navigator.getGamepads stubbed before the page loads, driven per frame).
@@ -830,6 +833,114 @@ async function reads() {
   return out
 }
 
+/** The yardage book (see the header). */
+async function book() {
+  await open(`seed=${process.env.SEED ?? "7"}${process.env.Q ? "&" + process.env.Q : ""}`)
+  await enter()
+  await toAddress()
+  const G = "window.__magnus.game"
+  const phone = W < 640
+  const read = `(() => { const d = document.querySelector('[role=dialog]'); if (!d) return null
+    const svg = d.querySelector('svg[role=img]'), r = svg && svg.getBoundingClientRect()
+    const bar = svg && [...svg.querySelectorAll('path')].find((p) => /^M12 [\\d.]+v4h/.test(p.getAttribute('d') || ''))
+    const facts = [...d.querySelectorAll('[role=tabpanel] dl, [role=tabpanel] p')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())
+    return { title: d.querySelector('h2')?.innerText, tab: d.querySelector('[role=tab][aria-selected=true]')?.innerText,
+      svg: svg && { label: svg.getAttribute('aria-label'), w: Math.round(r.width), h: Math.round(r.height), paths: svg.querySelectorAll('path').length,
+        labels: [...svg.querySelectorAll('text')].map((t) => t.textContent) },
+      scaleBarPx: bar ? +bar.getAttribute('d').match(/h([\\d.]+)/)[1] : null, facts,
+      focus: (() => { const a = document.activeElement; return a ? (a.getAttribute('role') || a.tagName) + ':' + (a.innerText || a.getAttribute('aria-label') || '').trim().slice(0, 20) : null })(),
+      scrolls: d.scrollHeight > d.clientHeight, spill: d.scrollWidth > d.clientWidth } })()`
+  const openBook = async () => {
+    if (phone) {
+      await js(`[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Club and setup')).click()`)
+      await waitFor(`!![...document.querySelectorAll('[role=dialog] button')].find((b) => b.innerText.includes('Yardage book'))`, 5000)
+      await sleep(400)
+      await js(`[...document.querySelectorAll('[role=dialog] button')].find((b) => b.innerText.includes('Yardage book')).click()`)
+    } else {
+      await js("document.activeElement && document.activeElement.blur()")
+      await key("b", "KeyB", 66, "b")
+    }
+    await waitFor(`${STATE}.book && ${STATE}.yardage && !!document.querySelector('[role=dialog] svg[role=img]')`, 15000)
+    await sleep(600)
+  }
+  const closeBook = async (via = "Escape") => {
+    if (via === "b") await key("b", "KeyB", 66, "b")
+    else await key("Escape", "Escape", 27)
+    await waitFor(`!(${STATE}).book && !document.querySelector('[role=dialog]')`, 5000)
+    await sleep(300)
+  }
+  const tab = async (name) => {
+    await js(`(() => { const t = [...document.querySelectorAll('[role=dialog] [role=tab]')].find((t) => t.innerText.trim() === ${JSON.stringify(name)}); t.focus(); t.click() })()`)
+    await sleep(500)
+  }
+  const out = { phone }
+  for (const d of ["learn", "amateur", "tour"]) {
+    await js(`${G}.setDifficulty("${d}")`)
+    await sleep(1200)
+    await openBook()
+    await shot(`book-tee-hole-${d}`)
+    out[`tee-hole-${d}`] = await js(read)
+    await tab("Green")
+    await shot(`book-tee-green-${d}`)
+    out[`tee-green-${d}`] = await js(read)
+    await closeBook(d === "amateur" ? "b" : "Escape")
+    if (d === "amateur") out.closedWithB = await js(`(() => { const s = ${STATE}; return { book: s.book, held: ${G}.input.held, dialog: !!document.querySelector('[role=dialog]') } })()`)
+  }
+  out.bookMs = await js(`(async () => { const g = ${G}, t = performance.now(); const b = await g.sim.call({ cmd: "book", course: g.course.id, hole: ${STATE}.hole.number }); return { ms: +(performance.now() - t).toFixed(1), kb: +(JSON.stringify(b).length / 1024).toFixed(1) } })()`)
+  await js(`${G}.setDifficulty("amateur")`)
+  await sleep(800)
+  // Space held with the book open, from wherever focus is and from the page itself: no swing.
+  await openBook()
+  const before = await js(`${STATE}.shots.length`)
+  for (const blur of [false, true]) {
+    if (blur) await js("document.activeElement && document.activeElement.blur()")
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " })
+    await sleep(1100)
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 })
+    await sleep(1200)
+  }
+  out.spaceWhileOpen = await js(`(() => { const s = ${STATE}; return { book: s.book, phase: s.phase, swinging: s.swinging, newShots: s.shots.length - ${before}, live: s.live.length, held: ${G}.input.held } })()`)
+  await closeBook()
+  out.afterEscape = await js(`(() => { const s = ${STATE}; return { book: s.book, held: ${G}.input.held, enabled: ${G}.input.enabled, focus: document.activeElement && (document.activeElement.innerText || document.activeElement.tagName) } })()`)
+  // The scripted golfer plays to the green, reading the book before the second shot.
+  out.approach = []
+  for (let k = 0; k < 6; k++) {
+    const s = await js(`(() => { const s = ${STATE}; return { aim: s.aim, ball: s.hole.ball } })()`)
+    if (s.ball.surface === "Green" || s.ball.surface === "Fringe") break
+    if (k === 1) {
+      await openBook()
+      await shot("book-approach-hole")
+      out["approach-hole"] = await js(read)
+      await tab("Green")
+      await shot("book-approach-green")
+      out["approach-green"] = await js(read)
+      await closeBook()
+    }
+    const bot = await js(`${G}.sim.call({ cmd: "bot_shot", device: "${DEV_NAME[DEVICE]}", seed: ${Number(process.env.BOTSEED ?? 2000) + k} })`)
+    await js(`${G}.setClub(${JSON.stringify(bot.input.setup.club)})`)
+    await js(`${G}.resetSetup()`)
+    await js(`${G}.nudgeAim(${((bot.input.aim - s.aim) * 180) / Math.PI})`)
+    await sleep(400)
+    const r = await swing(bot.input.trace.samples)
+    out.approach.push({ club: bot.input.setup.club, end: r.shot?.outcome.end, next: r.shot?.outcome.next?.surface, fault: r.fault })
+    await sleep(1200)
+    await enter()
+    await waitFor(`${STATE}.phase === "address" || ${STATE}.phase === "holed"`, 30000)
+    if ((await js(`${STATE}.phase`)) === "holed") throw new Error("holed before the green: try another SEED")
+  }
+  await toAddress()
+  await sleep(1500)
+  for (const d of ["learn", "amateur", "tour"]) {
+    await js(`${G}.setDifficulty("${d}")`)
+    await sleep(1200)
+    await openBook()
+    await shot(`book-green-${d}`)
+    out[`green-${d}`] = await js(read)
+    await closeBook()
+  }
+  return out
+}
+
 async function load() {
   await send("Network.enable")
   await send("Network.setCacheDisabled", { cacheDisabled: true })
@@ -858,6 +969,7 @@ try {
   else if (scenario === "sound") out = await sounds()
   else if (scenario === "grass") out = await grassLies()
   else if (scenario === "reads") out = await reads()
+  else if (scenario === "book") out = await book()
   else throw new Error(`unknown scenario ${scenario}`)
   console.log(JSON.stringify({ ...out, console: consoleLog }, null, 1))
   done(0)
