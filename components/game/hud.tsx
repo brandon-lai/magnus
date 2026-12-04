@@ -976,9 +976,9 @@ function StatsPlate({ s }: { s: GameState }) {
       <dt className="text-muted-foreground">Renderer</dt>
       <dd>{st.backend ?? "–"}</dd>
       <dt className="text-muted-foreground">Frame</dt>
-      <dd>
-        {st.frameMs} ms · {st.fps} fps
-      </dd>
+      <dd>{st.frameMs} ms</dd>
+      <dt className="text-muted-foreground">Frame rate</dt>
+      <dd>{st.fps} fps</dd>
       <dt className="text-muted-foreground">GPU</dt>
       <dd>{st.gpuMs === null ? "not timed" : `${st.gpuMs} ms`}</dd>
       <dt className="text-muted-foreground">Resolution</dt>
