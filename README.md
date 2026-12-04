@@ -174,6 +174,7 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
   - gamepad: the stick swings, and the triggers turn the face.
 - **The trace stays on screen after the shot** (the strobe), with a readout of club and ball numbers and a plain-language line naming the cause of the miss.
 - **Curve and wind push are reported apart.** A launch monitor's raw curve is the landing's distance from the start line, so a crosswind reads as a draw or a fade; that's why Trackman offers "normalised" numbers. The sim flies a still-air twin of every launch alongside the real ball until it lands. Curve is where the twin had got to, and the wind push is the rest. In still air the push is exactly zero, and the shape words (fade, slice, draw, hook) come only from the curve. A tree before the landing hides the push, because it changes the flight too.
+- **The caddie's read keeps its causes apart too** (`crates/sim/src/caddie.rs`). Before you swing it flies a stock swing with each club three ways: in today's wind, in calm air, and in calm air from level ground. The wind's push is the first minus the second; the stance's curve is the second minus the third. So it never blames the wind for a side slope or the slope for the grass. A render caught it doing both: from the rough on a 2° side slope it said the stance would send the ball 10 yards left, which was really the rough shutting the face.
 - **Keyboard swing: hold Space to take the club back, release to swing.** It's a timing input for players who can't drag. The sim knows the device, and a keyboard swing never counts in ranked play (the weekly leaderboard).
 - **Difficulty is information only, never physics.**
   - Learn: an aim guide, a path trail and a putt preview.
@@ -183,6 +184,23 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
   - It never touches the path or the face the hands made, so a pressure miss still has a cause the trace shows.
   - At 0.15, a smooth 3:1 tempo varies by about as much as a club golfer's tempo does from swing to swing.
   - It never reaches zero, because pressure never does.
+
+### Lies and ground: physics, never a penalty number
+
+- **The ground follows Penner's measurements** (`crates/sim/src/ground.rs`; Penner 2002, "The run of a golf ball" and "The physics of putting"). A landing ball dents the turf and rebounds off the crater's tilted face, with restitution that falls with impact speed; then it skids, spins up and rolls, and on a slope it rolls as a sphere does. With enough backspin on soft ground the rolling exit runs backwards: spin-back.
+- **Every surface scales Penner's green.** Firm ground (links fairways, desert hardpan) dents less and returns more, and rough and sand dent more and return less. Firmness and green speed are set per course and per day, rising through an event. Those scales are ours, set so the run-out matches what tour players see: a tour drive runs about 20 yd on a medium fairway and more on a firm links, a tour 7-iron checks within a few yards on a green, and a tour pitching wedge spins back a yard or three on a soft one.
+- **A lie changes four things the impact model already understands** (`crates/sim/src/lie.rs`):
+  - friction between face and ball: grass, sand or water between them cuts spin, and the ball jumps (the flyer);
+  - club speed lost to grass or sand before the ball;
+  - the face, when long grass wraps the hosel and shuts it;
+  - where the ball sits (perched up, sitting down, below the surface), which moves the strike up or down the face and decides whether the club meets turf or sand first.
+- **Every lie the PRD lists is built:**
+  - a tight fairway lie, and an old divot about one fairway lie in thirty;
+  - first cut; rough lying cleanly, sitting down, or sitting up (a fluffy lie the club can slide under); deep rough;
+  - a bunker lie that's clean, plugged or a fried egg, from how hard the ball came in;
+  - pine straw, and hardpan, where a club that bottoms out early bounces into the ball and catches it thin instead of digging;
+  - uphill and downhill, which add or take away loft and attack;
+  - the ball above or below the feet, which turns a lofted face left or right by atan(tan(loft)·sin(slope)) and moves the path.
 
 ### The golfer and the camera
 
@@ -194,6 +212,22 @@ What's fitted and what's predicted (`crates/sim/src/calibration.rs`):
   - on the green, a putt camera far enough back to hold the whole golfer, the ball and the cup;
   - a ball-follow camera, chosen in the menu;
   - first person at address, chosen in the menu, for purists. The golfer is hidden there and in the close lie view.
+
+### The look: sky, light, grass and water
+
+The PRD's bar is "it looks like television", and a Sunday broadcast is light and matter behaving. Each piece is written from a published method and runs in the same TSL node materials on WebGPU and WebGL2. The method sources are in [CREDITS.md](CREDITS.md).
+
+- **The sky is physically based** (`game/sky.ts`, `game/render/skydome.ts`). It follows Hillaire's method: transmittance, multiple-scattering and sky-view lookup tables for Rayleigh and Mie scattering and ozone, through an Earth-sized atmosphere, computed on the CPU for each hole as the sun moves on through the round (about 0.2 s, and identical on WebGPU and WebGL2). The same table gives the haze between the camera and a far green (aerial perspective), so distance reads as air, not fog.
+- **The sun is where it really is.** NOAA's solar position equations (`game/sun.ts`) take the course's latitude and longitude, the date (the event's week in a career, the ISO week's day in the weekly medal, the course's championship date in free play) and the tee time, which moves on through the round. A late tee time at Gannet Head (56° N) gets long, low, amber light; midday at Caliche Wash (34° N) gets a high white sun and short shadows.
+- **Exposure is a camera's.** ACES filmic tone mapping, with the exposure metered from the sky's light on each hole, so the sky and the turf share one exposure instead of each being painted bright. Shadows are 2,048-texel PCF.
+- **Grass follows the PRD's own three tiers:**
+  - **near:** instanced blades from just behind the camera to about 15 m ahead, a sparser field of rough out to about 30 m, and a dense patch around the ball for the lie view, so rough swallows a ball and a fluffy lie looks fluffy up close (`game/render/grass.ts`). Nothing is stored per blade: each instance hashes its world cell for its place, height, lean and tint, so blades stay put while the grid slides with the camera. Roots sit on the hole's own height grid, and each blade takes its height, density and colour from the maps the ground paints with, so a blade is the ground it stands on, stood up;
+  - **mid-range:** the ground's own textures: mowing stripes that swap light and dark as you look with or against the grain, as mown turf does, a collar and fringe around every green, and first cut against rough;
+  - **far:** the terrain's coarser levels (four nested levels in all).
+
+  Fairways, tees and greens grow no blades. Real turf there is millimetres apart, and a sparse fuzz of blades on it read as a dirty disc, so the ground's grain draws it. Phones and narrow windows draw about half the blades.
+- **Wind is visible where a golfer looks for it.** The flag streams downwind, treetops sway with the sim's own wind at their height (it grows with height, as the flight's does), and gust fronts travel downwind across the rough. The grass wind follows the gokayfem/glsl-studies wind study (MIT): a sin⁸ pulse per gust front under a slow envelope, with per-blade gain, lag and flutter and a cantilever bend toward the tip.
+- **Water** has Schlick's Fresnel term (F0 0.02, water's), reflects the sky it sits under, ripples with the wind, and glints where the sun hits it.
 
 ### Sound
 
@@ -331,6 +365,7 @@ The engine is `lib/career/engine.ts`. It applies the ruleset data and never hold
   - **Pressure holes:** you play 16, 17 and 18 of each round, and holes 1 to 15 come from your form, seeded, scored against those holes' own par.
   - **Sim:** the whole event is simmed.
 - **Match play:** each match compares the two golfers' simulated rounds. It's simple, and it keeps the bracket inside the same seeded sim.
+- **The leaderboard follows you onto the course.** From round 2 on, the first tee shows the broadcast's graphic: the top five after the last completed round, with you added if you're outside it, plus the field size and the cut or the match-play line. When a round ends, the same board, updated with the round you just played, sits in the round-over panel. It's honest mid-event because the sim draws the field's rounds independently of yours, so the board after round 2 is the same whatever you shoot in round 3. It shows completed rounds only, not a live "thru 12": the field's holes aren't simulated one by one. Phones get the round-over board only, because the tee graphic would cover the shot.
 - **Team events** are scored as individual leaderboards in v1. Selection follows the ruleset: the top of your nation's ranking, or the varsity ranking.
 - **Exits** end the amateur career with the status you earned:
   - the varsity route (final college year, inside the top 10 of the varsity ranking);
@@ -453,12 +488,21 @@ curl -s https://magnus-golf.vercel.app/api/leaderboard          # {"ok":true,"we
 
 Then run Supabase's security advisor. The only finding should be the informational "RLS enabled, no policy" on each table, which is the design: only the server reaches them. `CRON_SECRET` is already set in production.
 
-## Cuts so far
+## Cuts
+
+Where a cut had to be made, breadth went before depth, and presentation went last, as the brief orders.
 
 - **Ball physics:** flagstick collisions, water skipping, getting airborne off crests while rolling, and trees while rolling.
 - **Rules:** unplayable-lie relief.
 - **Setup:** choosing a spot on the tee box.
 - **Weekly medal:** declaring a round before you tee off. It needs the server to record the start of each round, which needs the database; until then a player can choose which of the week's rounds to post, and the first post stands.
+- **Presentation extras:**
+  - **Crowds you can see.** The gallery is heard, sized to the event, but not drawn. Ropes ten deep need people modelled, animated and lit, and the frame budget went to the grass.
+  - **Hole flyovers.** The view from above before each tee and the walk to the ball show the hole. A flyover needs a camera path for each of 54 holes, authored or generated, and was cut for time.
+  - **A character creator.** A new career takes a name and a country; looks are cut.
+  - **Left-handed play.** The sim mirrors every shot for a left-hander, and the golfer is drawn mirrored, but no screen offers the switch yet. Every input direction would need verifying again for a left-hander (path, face, the trace, the caddie's sides, the weekly re-sim), and that time went to the right-handed swing.
+  - **The field on the course.** The generated players exist as names, form and scores on leaderboards. None walks or swings on screen, so their swing signatures and walks are cut too.
+  - **Distant roars.** The sim draws each field player's round whole, not hole by hole, so nothing happens on another hole for a roar to report. The same reason keeps the leaderboard to completed rounds, not a live "thru 12".
 
 ## Credits
 

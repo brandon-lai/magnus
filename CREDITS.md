@@ -18,6 +18,10 @@ Every asset in Magnus is either original to it or taken under the licence listed
 ## Method credits
 
 - **Wind in the grass and trees:** the wind study in gokayfem/glsl-studies, MIT, "Copyright (c) 2026 Gökay Aydoğan". The shaders are written fresh from its method.
+- **Sky and aerial perspective:** Sébastien Hillaire (2020), "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", Eurographics Symposium on Rendering. The sky-view lookup table is written fresh from the paper.
+- **Sun position:** NOAA Global Monitoring Laboratory's solar position equations (after Meeus, "Astronomical Algorithms"), public domain.
+- **Tone mapping:** the ACES filmic curve as three.js ships it (MIT).
+- **Water:** Schlick (1994), "An Inexpensive BRDF Model for Physically-based Rendering", for the Fresnel term, with water's F0 of 0.02 (n = 1.33).
 - **Ball flight:** lift and drag against spin ratio and Reynolds number follow Smits and Smith (1994), "A new aerodynamic model of a golf ball in flight", and the sources cited beside each constant in `crates/sim/src`.
 - **Calibration data:** Trackman, "Introducing Updated Tour Averages" (2 May 2024), PGA Tour 2023 table. The numbers are used as test targets, cited in the README.
 
