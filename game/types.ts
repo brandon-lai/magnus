@@ -194,7 +194,7 @@ export type RoundTrace = {
   shots: ShotInput[]
 }
 
-export type ClubRead = { club: ClubId; still_m: number; today_m: number | null; drift_m: number }
+export type ClubRead = { club: ClubId; still_m: number; today_m: number | null; drift_m: number; curve_m: number }
 
 export type CaddieRead = {
   distance_m: number

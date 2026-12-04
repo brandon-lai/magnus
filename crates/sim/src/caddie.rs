@@ -25,8 +25,13 @@ pub struct ClubRead {
     /// Stock carry today, to the target's height, along the line; None if it cannot get up
     /// there.
     pub today_m: Option<f64>,
-    /// Sideways drift of that carry from the wind, m (+ right of the line).
+    /// Sideways drift of that carry from the wind alone, m (+ right of the line).
     pub drift_m: f64,
+    /// What the stance alone does to the same carry in calm air, m (+ right): the calm finish
+    /// from this slope minus the calm finish from level ground with the same club, lie and
+    /// swing. Kept apart from `drift_m` so the wind is never blamed for the slope, and apart
+    /// from the lie so the slope is never blamed for the grass.
+    pub curve_m: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,7 +142,30 @@ pub fn read(hole: &Hole, cond: &Conditions, player: &Player, ball: P2, lie: Lie,
         let start = Ball3 { p: V3::new(0.0, th, 0.0), v, w };
         let still_m = fly_to(&still, &Wind::CALM, start, aim, 0.0).map(|x| x.0).unwrap_or(0.0);
         let t = fly_to(&today, &mean, start, aim, elevation);
-        clubs.push(ClubRead { club: c, still_m, today_m: t.map(|x| x.0), drift_m: t.map(|x| x.1).unwrap_or(0.0) });
+        let calm = fly_to(&today, &Wind::CALM, start, aim, elevation);
+        // The slope's own curve: this stance against level ground, with the same club, lie and
+        // swing. A calm flight alone also carries the lie's curve (grass shutting the face), and
+        // that isn't the stance's to claim.
+        let curve_m = if stance == Stance::default() {
+            0.0
+        } else {
+            let f = deliver(&a, Device::Mouse, &setup, &player.body, lie, &Stance::default(), 0.0, 0);
+            let mut lf = impact_with(&club, &f.delivery, &f.contact);
+            if player.left_handed {
+                lf = lf.mirrored();
+            }
+            let (vf, wf) = to_world(&lf, aim);
+            let level = fly_to(&today, &Wind::CALM, Ball3 { p: V3::new(0.0, th, 0.0), v: vf, w: wf }, aim, elevation);
+            match (calm, level) {
+                (Some(c), Some(l)) => c.1 - l.1,
+                _ => 0.0,
+            }
+        };
+        let drift_m = match (t, calm) {
+            (Some(w), Some(c)) => w.1 - c.1,
+            _ => 0.0,
+        };
+        clubs.push(ClubRead { club: c, still_m, today_m: t.map(|x| x.0), drift_m, curve_m });
     }
     // The club whose carry today is nearest the distance, preferring one that gets there.
     let mut best = clubs.first().map(|c| c.club).unwrap_or(ClubId::Iron7);
@@ -159,11 +187,13 @@ pub fn read(hole: &Hole, cond: &Conditions, player: &Player, ball: P2, lie: Lie,
     let wt = cond.wind.toward;
     let head = -mean.speed10 * cos(wt - aim);
     let cross = mean.speed10 * sin(wt - aim);
-    let line = caddie_line(distance, plays_like, head, cross, best, lie, &stance, pick.map(|p| p.drift_m).unwrap_or(0.0));
+    let (drift, curve) = pick.map(|p| (p.drift_m, p.curve_m)).unwrap_or((0.0, 0.0));
+    let line = caddie_line(distance, plays_like, head, cross, best, lie, &stance, drift, curve);
     Read { distance_m: distance, elevation_m: elevation, wind_ms: mean.speed10, head_ms: head, cross_ms: cross, plays_like_m: plays_like, clubs, suggest: best, lie, stance, line }
 }
 
-fn caddie_line(d: f64, plays: f64, head: f64, cross: f64, club: ClubId, lie: Lie, st: &Stance, drift: f64) -> String {
+#[allow(clippy::too_many_arguments)]
+fn caddie_line(d: f64, plays: f64, head: f64, cross: f64, club: ClubId, lie: Lie, st: &Stance, drift: f64, curve: f64) -> String {
     let yd = |m: f64| (m / crate::calibration::YD).round() as i64;
     let mut s = format!("{} to the pin", yd(d));
     let diff = yd(plays) - yd(d);
@@ -196,7 +226,12 @@ fn caddie_line(d: f64, plays: f64, head: f64, cross: f64, club: ClubId, lie: Lie
     }
     let stance = st.label();
     if stance != "flat" {
-        s.push_str(&format!(" Stance: {stance}."));
+        if curve.abs() > 3.0 {
+            let side = if curve > 0.0 { "right" } else { "left" };
+            s.push_str(&format!(" Stance: {stance}, so it'll finish about {} yards {side}.", yd(curve.abs())));
+        } else {
+            s.push_str(&format!(" Stance: {stance}."));
+        }
     }
     s
 }
@@ -244,5 +279,59 @@ mod tests {
         assert!(down.plays_like_m < calm.plays_like_m - 4.0, "{} {}", down.plays_like_m, calm.plays_like_m);
         assert!(spec(into.suggest).loft_deg < spec(calm.suggest).loft_deg, "more club into the wind");
         assert!(into.line.contains("into the wind"), "{}", into.line);
+    }
+
+    #[test]
+    fn a_side_slope_curve_is_not_blamed_on_the_wind() {
+        // The ground falls toward +z, the right of a shot going +x: for a right-hander the
+        // ball sits below the feet, which sends a stock swing right.
+        let h = sloped(-0.25);
+        let p = Player { body: Body { driver_mph: 105.0, composure: 0.5, fatigue: 0.0 }, kit: Kit::FITTED, left_handed: false };
+        let calm = read(&h, &cond(0.0, 0.0), &p, [230.0, 0.0], Lie::Fairway, [380.0, 0.0], &[]);
+        assert!(calm.stance.label().contains("below feet"), "{:?}", calm.stance);
+        for c in &calm.clubs {
+            assert!(c.drift_m.abs() < 1e-9, "{:?}: calm air, but drift {}", c.club, c.drift_m);
+        }
+        let pick = calm.clubs.iter().find(|c| c.club == calm.suggest).unwrap();
+        assert!(pick.curve_m > 3.0, "below the feet goes right: {}", pick.curve_m);
+        assert!(!calm.line.contains("Wind"), "{}", calm.line);
+        assert!(calm.line.contains("yards right."), "{}", calm.line);
+        // A wind toward −z blows right to left; the read must send the ball left even though
+        // the slope still finishes it right of the line overall.
+        let windy = read(&h, &cond(8.0, -core::f64::consts::FRAC_PI_2), &p, [230.0, 0.0], Lie::Fairway, [380.0, 0.0], &[]);
+        let pick = windy.clubs.iter().find(|c| c.club == windy.suggest).unwrap();
+        assert!(pick.drift_m < -3.0, "{}", pick.drift_m);
+        assert!(windy.line.contains("right to left: it'll move about") && windy.line.contains("yards left."), "{}", windy.line);
+    }
+
+    /// Level along the line (+x), falling toward +z by `tz` per metre.
+    fn sloped(tz: f64) -> Hole {
+        let spec: HoleSpec = serde_json::from_str(&format!(
+            r#"{{"number": 1, "par": 4, "tees": [{{"c": [0, 0], "elev": 0}}],
+                "green": {{"c": [380, 0], "rx": 16, "rz": 13, "elev": 0}},
+                "pins": [[0, 0], [0, 0], [0, 0], [0, 0]],
+                "fairways": [{{"spine": [[30, 0], [330, 0]], "width": [34, 30]}}],
+                "base": {{"elev": 0, "tilt": [0, {tz}]}},
+                "bounds": [[-60, -120], [460, -120], [460, 120], [-60, 120]]}}"#
+        ))
+        .unwrap();
+        Hole::new(&spec, crate::course::Surface::DeepRough, 1)
+    }
+
+    #[test]
+    fn the_slope_is_not_blamed_for_the_grass() {
+        // Ball 2° below the feet. Whatever the grass does to the face (the rough shuts it, and
+        // a 3-wood from there finishes well left even on level ground), the slope's own share
+        // goes right, and the read never says the stance sends it left.
+        let h = sloped(-0.035);
+        let p = Player { body: Body { driver_mph: 105.0, composure: 0.5, fatigue: 0.0 }, kit: Kit::FITTED, left_handed: false };
+        for lie in [Lie::Rough, Lie::DeepRough, Lie::Fairway] {
+            let r = read(&h, &cond(0.0, 0.0), &p, [230.0, 0.0], lie, [380.0, 0.0], &[]);
+            assert!(r.stance.label().contains("below feet 2"), "{:?}", r.stance);
+            for c in &r.clubs {
+                assert!(c.curve_m > 0.0, "{lie:?} {:?}: stance curve {}", c.club, c.curve_m);
+            }
+            assert!(!r.line.contains("yards left"), "{}", r.line);
+        }
     }
 }
