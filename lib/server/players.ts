@@ -42,19 +42,21 @@ export async function cleanName(raw: unknown): Promise<{ name: string } | { erro
   const name = typeof raw === "string" ? raw.normalize("NFC").trim().replace(/\s+/g, " ") : ""
   if (!name) return { error: "Give the name you want on the weekly board." }
   if (name.length > 32) return { error: "Keep the name to 32 characters." }
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} '.\-]*$/u.test(name)) return { error: "Use letters, numbers, spaces, apostrophes, dots and hyphens." }
+  // Phones type an apostrophe as ’ (smart punctuation), so both count. The blocklist compares
+  // letters and digits only, so O’Meara and O'Meara are the same name to it.
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} '’.\-]*$/u.test(name)) return { error: "Use letters, numbers, spaces, apostrophes, dots and hyphens." }
   const sim = await serverSim()
   if (sim.call<{ blocked: boolean }>({ cmd: "blocked", name }).blocked) {
-    return { error: "That's a real professional's name. Magnus doesn't show real players; pick your own." }
+    return { error: "That’s a real professional’s name. Magnus doesn’t show real players; pick your own." }
   }
   return { name }
 }
 
 /** Read a JSON body, refusing anything over `max` bytes before parsing it. */
 export async function readJson<T>(req: Request, max: number): Promise<{ body: T } | { status: number; error: string }> {
-  if (Number(req.headers.get("content-length") ?? 0) > max) return { status: 413, error: "That's too large." }
+  if (Number(req.headers.get("content-length") ?? 0) > max) return { status: 413, error: "That’s too large." }
   const text = await req.text()
-  if (text.length > max) return { status: 413, error: "That's too large." }
+  if (text.length > max) return { status: 413, error: "That’s too large." }
   try {
     return { body: JSON.parse(text) as T }
   } catch {

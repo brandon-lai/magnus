@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button"
 
 export const metadata: Metadata = {
   title: "Out of bounds",
-  description: "There's no page at this address.",
+  description: "There’s no page at this address.",
 }
 
 export default function NotFound() {

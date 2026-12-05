@@ -7,7 +7,7 @@ type Store = (typeof STORES)[keyof typeof STORES]
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") return reject(new Error("This browser can't store saves (IndexedDB is off)."))
+    if (typeof indexedDB === "undefined") return reject(new Error("This browser can’t store saves (IndexedDB is off)."))
     const req = indexedDB.open(DB, VERSION)
     req.onupgradeneeded = () => {
       const db = req.result
@@ -15,7 +15,7 @@ function open(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORES.weekly)) db.createObjectStore(STORES.weekly, { keyPath: "id" })
     }
     req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error ?? new Error("Couldn't open the save store."))
+    req.onerror = () => reject(req.error ?? new Error("Couldn’t open the save store."))
     req.onblocked = () => reject(new Error("Magnus is open in another tab with an older version. Close it and try again."))
   })
 }
@@ -27,7 +27,7 @@ export async function tx<T>(store: Store, mode: IDBTransactionMode, run: (s: IDB
       const t = db.transaction(store, mode)
       const req = run(t.objectStore(store))
       t.oncomplete = () => resolve(req.result)
-      t.onerror = () => reject(t.error ?? new Error("The save didn't complete."))
+      t.onerror = () => reject(t.error ?? new Error("The save didn’t complete."))
       t.onabort = () => reject(t.error ?? new Error("The save was interrupted."))
     })
   } finally {

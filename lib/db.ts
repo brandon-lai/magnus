@@ -6,7 +6,7 @@ import postgres from "postgres"
 export const hasDatabase = () => Boolean(process.env.DATABASE_URL)
 
 export const NO_DATABASE =
-  "This copy of Magnus has no database yet, so it doesn't keep weekly scores, player keys or cloud saves."
+  "This copy of Magnus has no database yet, so it doesn’t keep weekly scores, player keys or cloud saves."
 
 export function noDatabase(extra?: string) {
   return Response.json({ ok: false, error: extra ? `${NO_DATABASE} ${extra}` : NO_DATABASE }, { status: 503 })

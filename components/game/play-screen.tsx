@@ -77,7 +77,7 @@ export default function PlayScreen() {
         const save = await loadSave(env.career)
         const entry = save?.career.entries.find((x) => x.key === env.event)
         if (!save || !entry || entry.mode === "sim") {
-          setBootErr({ text: "This career round isn't waiting to be played. Go back to your career and pick it from there.", ...TO_CAREER })
+          setBootErr({ text: "This career round isn’t waiting to be played. Go back to your career and pick it from there.", ...TO_CAREER })
           return
         }
         const c = save.career
@@ -86,7 +86,7 @@ export default function PlayScreen() {
         const slot = E.calendar(c).find((s) => s.key === key)
         const course = slot && courseById(E.venue(slot))
         if (!slot || !course) {
-          setBootErr({ text: "This event isn't on your career's calendar any more. Go back to your career and pick it from there.", ...TO_CAREER })
+          setBootErr({ text: "This event isn’t on your career’s calendar any more. Go back to your career and pick it from there.", ...TO_CAREER })
           return
         }
         const href = `/career?id=${encodeURIComponent(c.id)}`
@@ -153,7 +153,7 @@ export default function PlayScreen() {
                 setBack({ href, label: "Back to your career", note: `Saved: ${score} for the round${entry.mode === "pressure" ? ` (${strokes} on 16 to 18)` : ""}.` })
                 return leaders(played, round).then((end) => !dead && end && setBoards((b) => ({ ...b, end })))
               })
-              .catch((e) => setBack({ href, label: "Back to your career", note: `Couldn't save the round: ${e instanceof Error ? e.message : String(e)}` }))
+              .catch((e) => setBack({ href, label: "Back to your career", note: `Couldn’t save the round: ${e instanceof Error ? e.message : String(e)}` }))
           },
         }
       }
@@ -165,7 +165,7 @@ export default function PlayScreen() {
         const setup = await fetchSetup()
         const course = courseById(setup.course)
         if (!course) {
-          setBootErr({ text: "This week's course isn't in this version of Magnus. Reload the page to get the latest.", ...TO_WEEKLY })
+          setBootErr({ text: "This week’s course isn’t in this version of Magnus. Reload the page to get the latest.", ...TO_WEEKLY })
           return
         }
         const leave = { href: "/weekly", label: "Back to the weekly medal" }
@@ -191,7 +191,7 @@ export default function PlayScreen() {
               try {
                 await saveRound(round)
               } catch (e) {
-                setBack({ ...leave, note: `You shot ${mine}, but this browser couldn't keep the round: ${e instanceof Error ? e.message : String(e)}` })
+                setBack({ ...leave, note: `You shot ${mine}, but this browser couldn’t keep the round: ${e instanceof Error ? e.message : String(e)}` })
                 return
               }
               setBack({ ...leave, note: `You shot ${mine}. Checking it with the server…` })
@@ -200,10 +200,10 @@ export default function PlayScreen() {
               const c = round.check
               const note =
                 "error" in c
-                  ? `You shot ${mine}. The server couldn't check it yet (${c.error}). Your round is kept; check it again from the weekly page.`
+                  ? `You shot ${mine}. The server couldn’t check it yet (${c.error}). Your round is kept; check it again from the weekly page.`
                   : c.ok
                     ? `Checked: the server replayed your swings and got ${c.total} (${parText(c.to_par)}). Post it from the weekly page.`
-                    : `The server didn't accept this round: ${c.reasons.join(" ")}`
+                    : `The server didn’t accept this round: ${c.reasons.join(" ")}`
               setBack({ ...leave, note })
             })()
           },

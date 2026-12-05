@@ -9,8 +9,8 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 
-const UNKNOWN_KEY = "The server doesn't know this key. It may have been deleted, or it was made on another copy of Magnus."
-const NAME_HINT = "Up to 32 letters, numbers, spaces, apostrophes, dots and hyphens. Real professionals' names are refused."
+const UNKNOWN_KEY = "The server doesn’t know this key. It may have been deleted, or it was made on another copy of Magnus."
+const NAME_HINT = "Up to 32 letters, numbers, spaces, apostrophes, dots and hyphens. Real professionals’ names are refused."
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export function AccountApp() {
@@ -160,7 +160,7 @@ function UseKey({ onUse }: { onUse: (key: string) => void }) {
         e.preventDefault()
         const k = value.trim()
         if (!KEY_PATTERN.test(k)) {
-          setErr({ text: "That isn't a player key. A key starts with mgk_ and is 36 characters long.", field: true })
+          setErr({ text: "That isn’t a player key. A key starts with mgk_ and is 36 characters long.", field: true })
           document.getElementById("player-key")?.focus()
           return
         }
@@ -237,7 +237,7 @@ function Signed({ playerKey, fresh, onDrop }: { playerKey: string; fresh: boolea
       await navigator.clipboard.writeText(playerKey)
       setCopied("Copied.")
     } catch {
-      setCopied("This browser didn't allow copying. Select the key and copy it by hand.")
+      setCopied("This browser didn’t allow copying. Select the key and copy it by hand.")
     }
   }
 
@@ -307,7 +307,7 @@ function Signed({ playerKey, fresh, onDrop }: { playerKey: string; fresh: boolea
           <Button
             variant="secondary"
             onClick={() => {
-              if (!window.confirm("Forget the key on this browser? Make sure you've copied it, or it's gone for good.")) return
+              if (!window.confirm("Forget the key on this browser? Make sure you’ve copied it, or it’s gone for good.")) return
               onDrop("This browser no longer holds a player key.")
             }}
           >
@@ -381,7 +381,7 @@ function Rename({ playerKey, current, onRenamed }: { playerKey: string; current:
           return
         }
         onRenamed(a.body.player.name)
-        setDone(`Renamed. Cards you've posted now show ${a.body.player.name}.`)
+        setDone(`Renamed. Cards you’ve posted now show ${a.body.player.name}.`)
       }}
     >
       <Field data-invalid={!!err || undefined}>

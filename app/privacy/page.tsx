@@ -30,7 +30,7 @@ export default function PrivacyPage() {
         </p>
         <p className="plate p-4 text-sm">
           {live
-            ? "This copy of Magnus has a database, so it keeps what's described under On the server when you post a round, make a player key or back up a career."
+            ? "This copy of Magnus has a database, so it keeps what’s described under On the server when you post a round, make a player key or back up a career."
             : "This copy of Magnus has no database, so the server keeps nothing at all: it checks a round and forgets it. The server side below describes what changes once a database is added."}
         </p>
       </header>

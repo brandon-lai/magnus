@@ -69,7 +69,7 @@ export function explain(p: Prepared, f: ShotFinish, caddie: CaddieRead | null, l
 
   // Strike first: it decides ball speed before anything else.
   if (parts.fat_m > 0.012) out.push(`Fat: the club hit the ground ${Math.round(parts.fat_m * 100)} cm behind the ball.`)
-  else if (parts.thin) out.push("Thin: the leading edge caught the ball's equator, so it came out low and hot.")
+  else if (parts.thin) out.push("Thin: the leading edge caught the ball’s equator, so it came out low and hot.")
   const toe = del.strike_toe * 1000
   const high = del.strike_high * 1000
   if (Math.abs(toe) > 10 || Math.abs(high) > 10) {

@@ -90,7 +90,7 @@ function trunk(h0: number, h1: number, r0: number, r1: number, col: RGB, lean = 
 
 function merge(kind: TreeKind, parts: THREE.BufferGeometry[]) {
   const g = mergeGeometries(parts)
-  if (!g) throw new Error(`The ${kind} tree's parts didn't merge into one mesh.`)
+  if (!g) throw new Error(`The ${kind} tree’s parts didn’t merge into one mesh.`)
   return g
 }
 

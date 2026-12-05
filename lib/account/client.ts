@@ -14,7 +14,7 @@ export async function ask<T>(path: string, init: RequestInit & { key?: string | 
   try {
     res = await fetch(path, { ...rest, headers, cache: "no-store" })
   } catch {
-    return { ok: false, status: 0, error: "Couldn't reach the server. Check the connection and try again." }
+    return { ok: false, status: 0, error: "Couldn’t reach the server. Check the connection and try again." }
   }
   let body: Record<string, unknown> | null = null
   try {

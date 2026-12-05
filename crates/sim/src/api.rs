@@ -347,10 +347,10 @@ fn verify(e: &mut Engine, courses: &[&CourseSpec], days: i64, t: &RoundTrace, cl
         reasons.push(format!("played on sim version {}, the server runs {}", t.sim_version, SIM_VERSION));
     }
     if t.course != w.course || t.holes != w.holes || t.tee.as_deref() != Some(w.tee.as_str()) {
-        reasons.push(format!("not this week's course and holes ({})", w.week));
+        reasons.push(format!("not this week’s course and holes ({})", w.week));
     }
     if t.conditions != w.conditions || t.seed != w.seed {
-        reasons.push("not this week's conditions".into());
+        reasons.push("not this week’s conditions".into());
     }
     if t.player != EVENT_PLAYER {
         reasons.push("not the event golfer".into());

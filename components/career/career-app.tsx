@@ -123,9 +123,9 @@ export function CareerApp() {
                       </Button>
                       <Button
                         variant="outline"
-                        aria-label={`Delete ${s.career.name}'s career`}
+                        aria-label={`Delete ${s.career.name}’s career`}
                         onClick={async () => {
-                          if (!window.confirm(`Delete ${s.career.name}'s career? This can't be undone.`)) return
+                          if (!window.confirm(`Delete ${s.career.name}’s career? This can’t be undone.`)) return
                           await deleteSave(s.id)
                           void refresh()
                         }}
@@ -251,7 +251,7 @@ function Backups({ saves, onRestored }: { saves: Save[]; onRestored: () => Promi
                           disabled={busy !== null}
                           onClick={() =>
                             run(id, async () => {
-                              if (local && !window.confirm(`Replace ${name}'s career in this browser with the backup from ${stamp(Date.parse(remote.updated))}?`)) return null
+                              if (local && !window.confirm(`Replace ${name}’s career in this browser with the backup from ${stamp(Date.parse(remote.updated))}?`)) return null
                               const a = await fetchBackup(key, id)
                               if (!a.ok) return a.error
                               await putSave(a.body.save)
@@ -266,15 +266,15 @@ function Backups({ saves, onRestored }: { saves: Save[]; onRestored: () => Promi
                       {remote && (
                         <Button
                           variant="outline"
-                          aria-label={`Delete ${name}'s backup`}
+                          aria-label={`Delete ${name}’s backup`}
                           disabled={busy !== null}
                           onClick={() =>
                             run(id, async () => {
-                              if (!window.confirm(`Delete ${name}'s backup from the server? The career in this browser stays.`)) return null
+                              if (!window.confirm(`Delete ${name}’s backup from the server? The career in this browser stays.`)) return null
                               const a = await deleteBackup(key, id)
                               if (!a.ok) return a.error
                               await load(key)
-                              return `Deleted ${name}'s backup.`
+                              return `Deleted ${name}’s backup.`
                             })
                           }
                         >
@@ -328,7 +328,7 @@ function NewCareer({ onCreate }: { onCreate: (c: E.Career) => Promise<void> }) {
         New career
       </h2>
       <Field data-invalid={!!err || undefined}>
-        <FieldLabel htmlFor="golfer-name">Your golfer&apos;s name</FieldLabel>
+        <FieldLabel htmlFor="golfer-name">Your golfer&rsquo;s name</FieldLabel>
         <Input
           id="golfer-name"
           name="golfer-name"
@@ -425,7 +425,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
       try {
         await writeSave(career, played)
       } catch (e) {
-        setErr(`Couldn't save: ${msg(e)}`)
+        setErr(`Couldn’t save: ${msg(e)}`)
       }
     },
     [save],
@@ -722,7 +722,7 @@ function Results({ c, onOpen }: { c: E.Career; onOpen: (r: E.Result) => void }) 
   return (
     <div className="plate overflow-x-auto p-2">
       <Table>
-        <TableCaption>Every event you&apos;ve played, newest first.</TableCaption>
+        <TableCaption>Every event you&rsquo;ve played, newest first.</TableCaption>
         <TableHeader>
           <TableRow>
             <TableHead>When</TableHead>

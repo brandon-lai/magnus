@@ -426,7 +426,7 @@ export function HowToSwing() {
         <h3 className="font-bold">Keyboard</h3>
         <p>
           Hold <Kbd>Space</Kbd> to swing back and release to swing through: a smooth, repeatable swing for players who
-          can&apos;t drag. It is a stock swing, so it never counts in ranked play.
+          can&rsquo;t drag. It is a stock swing, so it never counts in ranked play.
         </p>
         <ul className="grid gap-x-4 gap-y-1 text-muted-foreground sm:grid-cols-2">
           <li><Kbd>←</Kbd> <Kbd>→</Kbd> aim (hold <Kbd>Shift</Kbd> for 5°)</li>
@@ -447,8 +447,8 @@ export function HowToSwing() {
 // --- the menu (top-right) --------------------------------------------------------------------
 
 const DIFFICULTY: { v: Difficulty; label: string; hint: string }[] = [
-  { v: "learn", label: "Learn", hint: "Amateur's help, plus aim line, path trail and putt preview" },
-  { v: "amateur", label: "Amateur", hint: "Caddie's club, yardages and green read; slope grid" },
+  { v: "learn", label: "Learn", hint: "Amateur’s help, plus aim line, path trail and putt preview" },
+  { v: "amateur", label: "Amateur", hint: "Caddie’s club, yardages and green read; slope grid" },
   { v: "tour", label: "Tour", hint: "No help on screen" },
 ]
 
@@ -477,7 +477,7 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
           <DropdownMenuLabel>
             Help on screen
             {game.kind === "weekly" && <span className="block font-normal">Everyone plays the weekly medal with Amateur help.</span>}
-            {!game.hasCaddie && <span className="block font-normal">The caddie&apos;s help needs a caddie on your team.</span>}
+            {!game.hasCaddie && <span className="block font-normal">The caddie&rsquo;s help needs a caddie on your team.</span>}
           </DropdownMenuLabel>
           <DropdownMenuRadioGroup value={s.difficulty} onValueChange={(v) => game.setDifficulty(v as Difficulty)}>
             {DIFFICULTY.map((d) => (
@@ -510,7 +510,7 @@ function GameMenu({ s, game, onHelp }: { s: GameState; game: Game; onHelp: () =>
             <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
-        {/* Career and weekly rounds keep the event's tee time, and a hole can't be played twice. */}
+        {/* Career and weekly rounds keep the event’s tee time, and a hole can’t be played twice. */}
         {game.kind === "free" && (
           <>
             <DropdownMenuSeparator />
@@ -698,7 +698,7 @@ export function Hud({
         </p>
       )}
       {s.practice && (
-        <p className="border-t pt-2 text-sm text-muted-foreground">Practice swings don&apos;t count. Turn practice off to hit the shot.</p>
+        <p className="border-t pt-2 text-sm text-muted-foreground">Practice swings don&rsquo;t count. Turn practice off to hit the shot.</p>
       )}
     </div>
   )
@@ -713,7 +713,7 @@ export function Hud({
       {/* top-left: the score bug */}
       <div className="absolute top-2 left-2 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2 sm:top-4 sm:left-4">
         {hs && s.phase !== "loading" && <ScoreBug s={s} meta={meta} carry={carry} />}
-        {/* On each tee, the broadcast's leaderboard graphic; phones get it at the end of the round. */}
+        {/* On each tee, the broadcast’s leaderboard graphic; phones get it at the end of the round. */}
         {address && hs && hs.strokes === 0 && boards?.tee && (
           <section aria-label="Leaderboard" className="plate pointer-events-auto hidden w-64 overflow-hidden sm:block">
             <Leaderboard board={boards.tee} />
@@ -943,7 +943,7 @@ export function Hud({
           <section aria-labelledby="error-title" className="plate-raised grid max-w-md gap-3 p-6">
             <h2 id="error-title" className="flex items-center gap-2 text-xl font-bold">
               <TriangleAlertIcon aria-hidden className="size-5" />
-              The course didn&apos;t load
+              The course didn&rsquo;t load
             </h2>
             <p className="text-sm">Something failed while setting up the hole. Reloading usually fixes it.</p>
             <p className="font-mono text-xs break-words text-muted-foreground">{s.error}</p>
@@ -998,18 +998,22 @@ export function NoGpu() {
     <main className="pointer-events-auto absolute inset-0 grid place-items-center overflow-y-auto bg-background p-4">
       <section aria-labelledby="nogpu-title" className="plate-raised grid max-w-lg gap-4 p-6">
         <h1 id="nogpu-title" className="wide text-2xl font-bold">
-          This browser can&apos;t draw the course
+          This browser can&rsquo;t draw the course
         </h1>
         <p>
           Magnus draws the course with WebGPU or WebGL2, and this browser has neither switched on. Hardware acceleration may
           be turned off in its settings, or the device may be too old.
         </p>
         <p className="text-sm text-muted-foreground">
-          Chrome, Edge, Safari and Firefox from the last few years all work. Nothing was saved or sent.
+          Chrome, Edge, Safari and Firefox from the last few years all work. Nothing was saved or sent. Your career works
+          without the course: you can enter events and sim them.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button render={<Link href="/" />} nativeButton={false}>
             Back to the title
+          </Button>
+          <Button variant="secondary" render={<Link href="/career" />} nativeButton={false}>
+            Your career
           </Button>
         </div>
       </section>

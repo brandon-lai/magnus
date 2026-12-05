@@ -41,7 +41,7 @@ export async function verifyRound(body: RoundBody | null): Promise<Checked> {
       if (before.week !== verdict.week && before.ok) verdict = before
     }
   } catch (e) {
-    if (e instanceof SimError || e instanceof SyntaxError) return { status: 400, error: `That isn't a round the sim can read: ${e.message}` }
+    if (e instanceof SimError || e instanceof SyntaxError) return { status: 400, error: `That isn’t a round the sim can read: ${e.message}` }
     throw e
   }
   const t = body.trace as { course?: unknown; sim_version?: unknown }

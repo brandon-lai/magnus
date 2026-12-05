@@ -42,7 +42,7 @@ export async function GET(req: Request) {
 
 /** Post this week's round: checked again from the swings, then kept as your one card. */
 export async function POST(req: Request) {
-  if (!hasDatabase()) return noDatabase("Your round can still be checked; it can't be posted.")
+  if (!hasDatabase()) return noDatabase("Your round can still be checked; it can’t be posted.")
   const me = await playerFrom(req)
   if (!me) return unauthorized()
   const read = await readJson<RoundBody>(req, MAX_ROUND_BYTES)
@@ -74,7 +74,7 @@ export async function POST(req: Request) {
   if (!posted) {
     const [mine] = await sql`select 1 from weekly_entries where player_id = ${me.id} and week = ${verdict.week}`
     const error = mine
-      ? `You've already posted a card for ${verdict.week}. The first one you post is the one that counts.`
+      ? `You’ve already posted a card for ${verdict.week}. The first one you post is the one that counts.`
       : "That exact round is already on the board under another name. Each round can be posted once."
     return Response.json({ ok: false, posted: false, week: verdict.week, error }, { status: 409 })
   }

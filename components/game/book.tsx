@@ -276,7 +276,7 @@ function Pin({ f, p, size = 1 }: { f: Frame; p: P2; size?: number }) {
   const flag = `M${x} ${y - hgt}l${7 * size} ${2.5 * size}l${-7 * size} ${2.5 * size}Z`
   return (
     <g strokeLinejoin="round">
-      {/* a knockout in the plate's colour, so the flag reads over contours and arrows */}
+      {/* a knockout in the plate’s colour, so the flag reads over contours and arrows */}
       <g strokeWidth={3.5} style={{ fill: PLATE, stroke: PLATE }}>
         <circle cx={x} cy={y} r={2.5 * size} />
         <line x1={x} y1={y} x2={x} y2={y - hgt} />
@@ -685,7 +685,7 @@ function GreenFacts({ b, s }: { b: Book; s: GameState }) {
       {!tour && <p className="text-sm">{slope}</p>}
       <p className="text-xs text-muted-foreground">
         Contours every {Math.round(b.contour_m * 100)} cm, heavier every {Math.round(b.contour_m * 400)} cm. H and L mark the
-        green&apos;s high and low points.{" "}
+        green&rsquo;s high and low points.{" "}
         {tour
           ? "At Tour the green is drawn no larger than the Rules allow a book to show it, 3/8 inch to 5 yards, and without slope arrows."
           : "Arrows point downhill; the longer the arrow, the steeper the slope."}
@@ -742,7 +742,7 @@ export function YardageBook({ game, s }: { game: Game; s: GameState }) {
           </DialogDescription>
         </DialogHeader>
         {!hs || !s.info || !s.pin ? null : b === "failed" ? (
-          <p className="text-sm">This hole&apos;s book couldn&apos;t be drawn. Close it and open it again to try once more.</p>
+          <p className="text-sm">This hole&rsquo;s book couldn&rsquo;t be drawn. Close it and open it again to try once more.</p>
         ) : !b ? (
           <p className="text-sm text-muted-foreground" role="status">
             Drawing the hole…

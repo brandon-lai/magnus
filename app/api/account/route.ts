@@ -47,7 +47,7 @@ export async function PATCH(req: Request) {
 
 /** Delete the player and everything under it: cards, swing traces and cloud saves. */
 export async function DELETE(req: Request) {
-  if (!hasDatabase()) return noDatabase("It never kept an account, so there's nothing on the server to delete.")
+  if (!hasDatabase()) return noDatabase("It never kept an account, so there’s nothing on the server to delete.")
   const me = await playerFrom(req)
   if (!me) return unauthorized()
   const removed = await summary(me.id)

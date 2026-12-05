@@ -131,6 +131,11 @@ describe.skipIf(!pg)("with a database", () => {
     }
     const real = await call(account.POST as Handler, { body: { name: "Scottie Scheffler" } })
     expect(real.j.error).toMatch(/real professional/)
+    // A phone's keyboard types the apostrophe as ’: it's a name, and it can't sneak a real one past.
+    expect((await call(account.POST as Handler, { body: { name: "Mark O’Meara" } })).j.error).toMatch(/real professional/)
+    const phone = await call(account.POST as Handler, { body: { name: "Niamh O’Dea" } })
+    expect(phone.status).toBe(201)
+    expect(phone.j.player.name).toBe("Niamh O’Dea")
   })
 
   it("renames, and the new name is the one on the board", async () => {

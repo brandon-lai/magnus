@@ -2,7 +2,7 @@
   "id": "2026-classic",
   "version": "2026.1",
   "label": "Classic (2026 rules)",
-  "about": "The professional game as it ran in 2026, one top tour, before the two series. The amateur game is the same; the routes out lead into the older structure. Written in Magnus's own words from public descriptions; every name is Magnus's own.",
+  "about": "The professional game as it ran in 2026, one top tour, before the two series. The amateur game is the same; the routes out lead into the older structure. Written in Magnus’s own words from public descriptions; every name is Magnus’s own.",
   "start": {
     "age": 17,
     "handicap_index": 1.8,
@@ -525,7 +525,7 @@
     {
       "id": "global_pathway",
       "name": "Global Amateur Pathway",
-      "rule": "If you never went to college, end a season as the highest-ranked eligible amateur inside the Global Amateur Ranking's top 20 and you earn a Global Tour card.",
+      "rule": "If you never went to college, end a season as the highest-ranked eligible amateur inside the Global Amateur Ranking’s top 20 and you earn a Global Tour card.",
       "check": {
         "college": false,
         "ranking_max": 20,
@@ -535,7 +535,7 @@
     {
       "id": "card_school",
       "name": "Card School",
-      "rule": "Turn professional any week and enter Card School: the top 5 at the final stage earn Premier Tour cards, the next 40 Development Tour status. In this version your amateur career ends there, with the stage you'd start at.",
+      "rule": "Turn professional any week and enter Card School: the top 5 at the final stage earn Premier Tour cards, the next 40 Development Tour status. In this version your amateur career ends there, with the stage you’d start at.",
       "check": {
         "any_time": true
       }
@@ -550,7 +550,7 @@
     }
   ],
   "pro_ladder": {
-    "about": "Where the routes out lead under the classic rules. Professional events aren't playable in this version.",
+    "about": "Where the routes out lead under the classic rules. Professional events aren’t playable in this version.",
     "tiers": [
       {
         "id": "premier-tour",

@@ -318,7 +318,7 @@ const gannetRest = [
     teeElev: [3.6, 3.2, 2.7],
   }),
   linksHole({
-    number: 3, par: 3, name: "Gannet's Nest", heading: 10, sea: "right", seaD: 92,
+    number: 3, par: 3, name: "Gannet’s Nest", heading: 10, sea: "right", seaD: 92,
     // 168 yd to a green on a dune shelf above the beach. It leans toward the sea; the pots
     // short-left catch the bail-out.
     green: { c: [152, 6], rx: 14, rz: 11, rot: -10, elev: 4.2, tilt: [1.0, -1.2], bank: 9,
@@ -994,7 +994,7 @@ const lingHoles = [
     woods: [[-1, 0, 400, "Birch"], [1, 0, 400, "Birch"]],
   },
   {
-    number: 7, par: 4, name: "Dog's Leg", heading: -10,
+    number: 7, par: 4, name: "Dog’s Leg", heading: -10,
     // 445 yd, turning left around a wood. Cut the corner over the inside bunker and the
     // second is a mid-iron; bail out right and it is a long one to a green that runs away.
     green: { c: [410, -58], rx: 16, rz: 14, rot: -25, tilt: [1.5, 0.6], f: [front(-12, 0, 160, 0.3, 3), tier(4, 0, 340, 0.3, 2.4), bump(-4, -6, 3, 0.14)] },

@@ -269,13 +269,13 @@ fn caddie_line(d: f64, plays: f64, head: f64, cross: f64, club: ClubId, lie: Lie
     if drift.abs() > 3.0 {
         let side = if drift > 0.0 { "right" } else { "left" };
         let push = if cross > 0.0 { "left to right" } else { "right to left" };
-        s.push_str(&format!(". Wind {push}: it'll move about {} yards {side}", yd(drift.abs())));
+        s.push_str(&format!(". Wind {push}: it’ll move about {} yards {side}", yd(drift.abs())));
     }
     s.push_str(&format!(". {}.", spec(club).name));
     match lie {
-        Lie::Rough | Lie::RoughDown | Lie::DeepRough => s.push_str(" Grass behind it: less spin, it'll come out hot and run."),
-        Lie::Fluffy => s.push_str(" Sitting up: don't go under it."),
-        Lie::FriedEgg | Lie::BunkerBuried => s.push_str(" Plugged: steep, and it'll come out with no spin."),
+        Lie::Rough | Lie::RoughDown | Lie::DeepRough => s.push_str(" Grass behind it: less spin, it’ll come out hot and run."),
+        Lie::Fluffy => s.push_str(" Sitting up: don’t go under it."),
+        Lie::FriedEgg | Lie::BunkerBuried => s.push_str(" Plugged: steep, and it’ll come out with no spin."),
         Lie::Hardpan => s.push_str(" Hardpan: pick it clean."),
         Lie::Divot => s.push_str(" In a divot: ball back, hit down."),
         _ => {}
@@ -284,7 +284,7 @@ fn caddie_line(d: f64, plays: f64, head: f64, cross: f64, club: ClubId, lie: Lie
     if stance != "flat" {
         if curve.abs() > 3.0 {
             let side = if curve > 0.0 { "right" } else { "left" };
-            s.push_str(&format!(" Stance: {stance}, so it'll finish about {} yards {side}.", yd(curve.abs())));
+            s.push_str(&format!(" Stance: {stance}, so it’ll finish about {} yards {side}.", yd(curve.abs())));
         } else {
             s.push_str(&format!(" Stance: {stance}."));
         }
@@ -357,7 +357,7 @@ mod tests {
         let windy = read(&h, &cond(8.0, -core::f64::consts::FRAC_PI_2), &p, [230.0, 0.0], Lie::Fairway, [380.0, 0.0], &[]);
         let pick = windy.clubs.iter().find(|c| c.club == windy.suggest).unwrap();
         assert!(pick.drift_m < -3.0, "{}", pick.drift_m);
-        assert!(windy.line.contains("right to left: it'll move about") && windy.line.contains("yards left."), "{}", windy.line);
+        assert!(windy.line.contains("right to left: it’ll move about") && windy.line.contains("yards left."), "{}", windy.line);
     }
 
     #[test]

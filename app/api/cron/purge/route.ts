@@ -9,6 +9,6 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return Response.json({ ok: false, error: "This runs on a schedule, not on request." }, { status: 401 })
   }
-  if (!hasDatabase()) return noDatabase("It holds no swing traces, so there's nothing to delete.")
+  if (!hasDatabase()) return noDatabase("It holds no swing traces, so there’s nothing to delete.")
   return Response.json({ ok: true, deleted: await purgeTraces() })
 }

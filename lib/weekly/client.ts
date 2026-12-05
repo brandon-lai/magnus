@@ -45,7 +45,7 @@ const GRACE_MS = 86_400_000
 
 export async function fetchSetup(): Promise<WeeklySetup> {
   const r = await ask<WeeklySetup>("/api/weekly")
-  if (!r.ok) throw new Error(`Couldn't load this week's event. ${r.error}`)
+  if (!r.ok) throw new Error(`Couldn’t load this week’s event. ${r.error}`)
   return r.body
 }
 
@@ -59,7 +59,7 @@ export async function checkRound(r: LocalRound): Promise<Check> {
   if (v && typeof v.ok === "boolean" && Array.isArray(v.reasons)) {
     return { ok: v.ok, total: Number(v.total), to_par: Number(v.to_par), reasons: v.reasons, at }
   }
-  return { error: a.ok ? "The server's answer didn't say whether the round checked out." : a.error, at }
+  return { error: a.ok ? "The server’s answer didn’t say whether the round checked out." : a.error, at }
 }
 
 export async function postRound(r: LocalRound, key: string) {

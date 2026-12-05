@@ -8,7 +8,7 @@ let simP: Promise<Sim> | null = null
 export const loadSim = () =>
   (simP ??= fetch(SIM_URL)
     .then((r) => {
-      if (!r.ok) throw new Error(`Couldn't load the sim (${r.status}).`)
+      if (!r.ok) throw new Error(`Couldn’t load the sim (${r.status}).`)
       return r.arrayBuffer()
     })
     .then((b) => Sim.load(b)))

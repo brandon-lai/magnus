@@ -6,7 +6,7 @@ import { playerFrom, unauthorized } from "@/lib/server/players"
  * they were checked when you posted them, and the trace is only kept to check them again.
  */
 export async function DELETE(req: Request) {
-  if (!hasDatabase()) return noDatabase("It has never kept a swing trace, so there's nothing on the server to delete.")
+  if (!hasDatabase()) return noDatabase("It has never kept a swing trace, so there’s nothing on the server to delete.")
   const me = await playerFrom(req)
   if (!me) return unauthorized()
   const gone = await db()`

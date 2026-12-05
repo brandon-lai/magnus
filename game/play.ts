@@ -269,19 +269,36 @@ export class Game {
 
   static gpuSupport(): "webgpu" | "webgl2" | "none" {
     if (typeof navigator !== "undefined" && "gpu" in navigator && navigator.gpu) return "webgpu"
+    return Game.hasWebGL2() ? "webgl2" : "none"
+  }
+
+  private static hasWebGL2() {
     try {
-      const c = document.createElement("canvas")
-      if (c.getContext("webgl2")) return "webgl2"
+      return !!document.createElement("canvas").getContext("webgl2")
     } catch {
-      /* no canvas */
+      return false
     }
-    return "none"
+  }
+
+  /** What this browser can really draw with. Chrome exposes navigator.gpu even when it has no
+   *  adapter to give (hardware acceleration off, a blocklisted GPU), so WebGPU counts only once an
+   *  adapter is granted, with the same feature level three.js asks for. */
+  static async probeGpu(): Promise<"webgpu" | "webgl2" | "none"> {
+    if (Game.gpuSupport() === "webgpu") {
+      try {
+        if (await navigator.gpu.requestAdapter({ featureLevel: "compatibility" })) return "webgpu"
+      } catch {
+        /* no adapter: try WebGL2 */
+      }
+    }
+    return Game.hasWebGL2() ? "webgl2" : "none"
   }
 
   async start(canvas: HTMLCanvasElement, pad: HTMLElement, opts: { forceWebGL: boolean; lite: boolean; reduced: boolean }) {
     this.reduced = opts.reduced
     this.lite = opts.lite
-    const support = Game.gpuSupport()
+    const support = await Game.probeGpu()
+    if (this.disposed) return
     if (support === "none") {
       this.set({ phase: "no-gpu" })
       return
@@ -683,7 +700,7 @@ export class Game {
     }
     if ("fault" in r) {
       this.world?.golfer.cancel()
-      this.set({ fault: r.fault ? FAULT[r.fault] : "That swing didn't reach the ball. Try again." })
+      this.set({ fault: r.fault ? FAULT[r.fault] : "That swing didn’t reach the ball. Try again." })
       this.input!.enabled = true
       return
     }

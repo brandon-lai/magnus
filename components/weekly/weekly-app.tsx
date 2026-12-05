@@ -292,7 +292,7 @@ function RoundItem({ round: r, current, playerKey, onChange }: { round: LocalRou
               ? `Not checked yet: ${c.error}`
               : c.ok
                 ? `The server replayed your swings and got ${c.total} (${parText(c.to_par)}).`
-                : `The server didn't accept this round. ${c.reasons.join(" ")}`
+                : `The server didn’t accept this round. ${c.reasons.join(" ")}`
 
   return (
     <li className="plate grid gap-3 p-4">

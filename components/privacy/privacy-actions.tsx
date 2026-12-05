@@ -57,7 +57,7 @@ export function PrivacyActions() {
                     ? `Deleted ${plural(a.body.deleted, "swing trace")} from the server. Your cards stay on the board.`
                     : "The server held no swing traces of yours."
                   : a.status === 401
-                    ? "This browser holds no player key, so the server can't tell which traces are yours. Add your key on the Player key page first."
+                    ? "This browser holds no player key, so the server can’t tell which traces are yours. Add your key on the Player key page first."
                     : a.error,
               )
               setBusy(null)

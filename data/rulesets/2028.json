@@ -2,7 +2,7 @@
   "id": "2028",
   "version": "2028.1",
   "label": "2028 rules",
-  "about": "The default season. The professional game runs on two series from 2028, so the routes out of amateur golf lead into that structure. Written in Magnus's own words from public descriptions; every name is Magnus's own.",
+  "about": "The default season. The professional game runs on two series from 2028, so the routes out of amateur golf lead into that structure. Written in Magnus’s own words from public descriptions; every name is Magnus’s own.",
   "start": {
     "age": 17,
     "handicap_index": 1.8,
@@ -76,13 +76,13 @@
     {
       "id": "global_pathway",
       "name": "Global Amateur Pathway",
-      "rule": "If you never went to college, end a season as the highest-ranked eligible amateur inside the Global Amateur Ranking's top 20 and you earn a Global Tour card.",
+      "rule": "If you never went to college, end a season as the highest-ranked eligible amateur inside the Global Amateur Ranking’s top 20 and you earn a Global Tour card.",
       "check": { "college": false, "ranking_max": 20, "top_eligible": true }
     },
     {
       "id": "card_school",
       "name": "Card School",
-      "rule": "Turn professional any week and enter Card School: four stages, the last one four rounds. In this version your amateur career ends there, with the stage you'd start at.",
+      "rule": "Turn professional any week and enter Card School: four stages, the last one four rounds. In this version your amateur career ends there, with the stage you’d start at.",
       "check": { "any_time": true }
     },
     {
@@ -93,7 +93,7 @@
     }
   ],
   "pro_ladder": {
-    "about": "Where the routes out lead. Professional events aren't playable in this version.",
+    "about": "Where the routes out lead. Professional events aren’t playable in this version.",
     "tiers": [
       { "id": "premier-series", "name": "Premier Series", "size": "23 events, about 120 players", "entry": ["top 90 kept", "top 20 from the Contender Series", "Varsity Route No. 1", "top 3 from the Autumn Last-Chance Series"] },
       { "id": "contender-series", "name": "Contender Series", "size": "20 or more events, 144 players", "entry": ["those relegated", "Contender Nos. 21 to 90", "Development Tour top 20", "Card School top 5", "Varsity Route Nos. 2 to 5"] },

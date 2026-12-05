@@ -229,7 +229,7 @@ export function newCareer(o: { name: string; country: string; ruleset?: RulesetI
     fastTrack: { rank: 0, wins: 0, teams: 0 },
     pending: null,
     exit: null,
-    news: [{ season: 1, week: 1, text: `Season one. You're ${r.start.age}, in your last year of school, with a ${fmtIndex(r.start.handicap_index)} handicap, a used bag and no ranking.` }],
+    news: [{ season: 1, week: 1, text: `Season one. You’re ${r.start.age}, in your last year of school, with a ${fmtIndex(r.start.handicap_index)} handicap, a used bag and no ranking.` }],
   }
 }
 
@@ -314,8 +314,8 @@ export function entryCheck(c: Career, slot: Slot): Check {
   if (en.selection) reasons.push("By selection only: the selectors pick from the ranking.")
   if (slot.week < c.week) reasons.push("This week has passed.")
   else if (slot.week - c.week < e.deadline_weeks) reasons.push(`Entries closed ${e.deadline_weeks} week${e.deadline_weeks === 1 ? "" : "s"} before.`)
-  if (c.entries.some((x) => x.key === slot.key)) reasons.push("You're entered.")
-  else if (c.entries.some((x) => Number(x.key.split("@")[1]) === slot.week)) reasons.push("You're entered elsewhere that week.")
+  if (c.entries.some((x) => x.key === slot.key)) reasons.push("You’re entered.")
+  else if (c.entries.some((x) => Number(x.key.split("@")[1]) === slot.week)) reasons.push("You’re entered elsewhere that week.")
   if (en.max_age !== undefined && c.age > en.max_age) reasons.push(`For ${en.max_age} and under.`)
   if (en.min_age !== undefined && c.age < en.min_age) reasons.push(`For ${en.min_age} and over.`)
   if (en.college && !college) reasons.push("For college team players.")
@@ -402,7 +402,7 @@ export function choosePath(c: Career, path: "college" | "independent"): Career {
   next.path = path === "college" && c.offer ? "college" : "independent"
   next.collegeYear = next.path === "college" ? 1 : 0
   next.pending = null
-  next.news.push({ season: c.season, week: c.week, text: next.path === "college" ? "You've signed with a college team: college events are free, and the Varsity Route opens." : "You're playing on your own. The Global Amateur Pathway is your road." })
+  next.news.push({ season: c.season, week: c.week, text: next.path === "college" ? "You’ve signed with a college team: college events are free, and the Varsity Route opens." : "You’re playing on your own. The Global Amateur Pathway is your road." })
   return next
 }
 
@@ -685,7 +685,7 @@ export function rivals(c: Career, field: Golfer[], n = 5) {
  * The round's score is this plus the strokes you actually took on the last three. */
 export function pressureBase(c: Career, key: string, round: number) {
   const slot = calendar(c).find((s) => s.key === key)
-  if (!slot) throw new Error("That event isn't on this season's calendar.")
+  if (!slot) throw new Error("That event isn’t on this season’s calendar.")
   const me = meAsEntrant(c, [])
   const over = me.skill + (SETUP[slot.event.tier] ?? 0) + me.spread * gauss(c.seed, ME, c.season, slot.week, strHash(slot.event.id), round)
   return simmedPar(venue(slot)) + Math.round((15 / 18) * over)
