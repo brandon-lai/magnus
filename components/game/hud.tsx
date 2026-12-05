@@ -74,10 +74,10 @@ function Leaderboard({ board, className }: { board: Leaders; className?: string 
       </thead>
       <tbody>
         {board.rows.map((r) => (
-          <tr key={r.id} className={cn("border-t", r.me && "bg-hud-raised font-bold")}>
+          <tr key={r.id} className={cn("border-t", r.me && "bg-secondary font-bold")}>
             <td className="nums w-px py-1 pr-3 pl-3 whitespace-nowrap text-muted-foreground">{r.place}</td>
             {/* max-w-0 with w-full lets a long name take the spare width and truncate. */}
-            <th scope="row" className="w-full max-w-0 truncate py-1 pr-2 text-left font-[inherit]">
+            <th scope="row" className={cn("w-full max-w-0 truncate py-1 pr-2 text-left", r.me ? "font-bold" : "font-normal")}>
               {r.name}
             </th>
             <td className={cn("wide nums w-px py-1 pr-3 text-right whitespace-nowrap", r.score < 0 && "text-score-under")}>{parText(r.score)}</td>
@@ -551,56 +551,89 @@ function roundToPar(s: GameState, carry?: Carry) {
   return c.scores.reduce((a, b) => a + b, 0) + (carry?.strokes ?? 0) - c.pars.slice(0, c.scores.length).reduce((a, b) => a + b, 0) - (carry?.par ?? 0)
 }
 
+/** The round's card, printed like a paper one: every hole of the round from the first tee,
+ *  scores filling in as you go. A round on both nines splits into Out (holes 1 to 9) and In
+ *  (10 to 18) with their subtotals, so 18 holes fit a phone without scrolling sideways. */
 function Card({ s, carry }: { s: GameState; carry?: Carry }) {
   const c = s.card
   if (!c || c.scores.length === 0) return null
-  const total = c.scores.reduce((a, b) => a + b, 0) + (carry?.strokes ?? 0)
-  const par = c.pars.slice(0, c.scores.length).reduce((a, b) => a + b, 0) + (carry?.par ?? 0)
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+  const total = sum(c.scores) + (carry?.strokes ?? 0)
+  const par = sum(c.pars.slice(0, c.scores.length)) + (carry?.par ?? 0)
+  const all = c.holes.map((_, i) => i)
+  const front = all.filter((i) => c.holes[i] <= 9)
+  const back = all.filter((i) => c.holes[i] > 9)
+  const nines = front.length && back.length ? [front, back] : [all]
+  const split = nines.length > 1
+  // Hole columns are a fixed width, so the two nines line up and blank holes hold their place.
+  const col = "w-6.5 sm:w-8.5"
   return (
-    <table className="w-full text-sm">
-      <caption className="sr-only">Scorecard</caption>
-      {carry && (
-        <tfoot>
-          <tr>
-            <td colSpan={c.scores.length + 3} className="pt-1 text-xs text-muted-foreground">
-              Holes 1 to {carry.holes} were simmed from your form.
-            </td>
-          </tr>
-        </tfoot>
-      )}
-      <thead>
-        <tr className="border-b text-xs text-muted-foreground">
-          <th scope="row" className="py-1 text-left font-normal">Hole</th>
-          {carry && <th scope="col" className="nums py-1 font-normal">1 to {carry.holes}</th>}
-          {c.scores.map((_, i) => (
-            <th key={i} scope="col" className="nums py-1 font-normal">{c.holes[i]}</th>
-          ))}
-          <th scope="col" className="py-1 text-right font-normal">Total</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr className="border-b text-muted-foreground">
-          <th scope="row" className="py-1 text-left font-normal">Par</th>
-          {carry && <td className="nums py-1 text-center">{carry.par}</td>}
-          {c.scores.map((_, i) => (
-            <td key={i} className="nums py-1 text-center">{c.pars[i]}</td>
-          ))}
-          <td className="nums py-1 text-right">{par}</td>
-        </tr>
-        <tr>
-          <th scope="row" className="py-2 text-left font-normal text-muted-foreground">Score</th>
-          {carry && <td className="nums py-2 text-center">{carry.strokes}</td>}
-          {c.scores.map((sc, i) => (
-            <td key={i} className="py-2 text-center">
-              <ScoreMark score={sc} par={c.pars[i]} />
-            </td>
-          ))}
-          <td className={cn("wide nums py-2 text-right text-lg font-bold", total < par && "text-score-under")}>
-            {total} <span className="text-sm font-normal">({parText(total - par)})</span>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div className="grid gap-2">
+      {nines.map((ix, k) => {
+        const lead = k === 0 && carry
+        const played = ix.filter((i) => i < c.scores.length)
+        return (
+          <table key={k} className="w-full text-xs sm:text-sm">
+            <caption className="sr-only">{split ? (k === 0 ? "Scorecard, out" : "Scorecard, in") : "Scorecard"}</caption>
+            <thead>
+              <tr className="border-b text-muted-foreground">
+                <th scope="row" className="py-1 pr-2 text-left font-normal">
+                  Hole
+                </th>
+                {lead && (
+                  <th scope="col" className="nums w-12 py-1 font-normal">
+                    1 to {carry.holes}
+                  </th>
+                )}
+                {ix.map((i) => (
+                  <th key={i} scope="col" className={cn("nums py-1 font-normal", col)}>
+                    {c.holes[i]}
+                  </th>
+                ))}
+                {split && (
+                  <th scope="col" className="w-8 py-1 text-right font-normal sm:w-10">
+                    {k === 0 ? "Out" : "In"}
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="border-b text-muted-foreground">
+                <th scope="row" className="py-1 pr-2 text-left font-normal">
+                  Par
+                </th>
+                {lead && <td className="nums py-1 text-center">{carry.par}</td>}
+                {ix.map((i) => (
+                  <td key={i} className="nums py-1 text-center">
+                    {c.pars[i]}
+                  </td>
+                ))}
+                {split && <td className="nums py-1 text-right">{sum(ix.map((i) => c.pars[i]))}</td>}
+              </tr>
+              <tr>
+                <th scope="row" className="py-1.5 pr-2 text-left font-normal text-muted-foreground">
+                  Score
+                </th>
+                {lead && <td className="nums py-1.5 text-center">{carry.strokes}</td>}
+                {ix.map((i) => (
+                  <td key={i} className="py-1.5 text-center">
+                    {i < c.scores.length ? <ScoreMark score={c.scores[i]} par={c.pars[i]} /> : null}
+                  </td>
+                ))}
+                {split && <td className="wide nums py-1.5 text-right font-bold">{played.length ? sum(played.map((i) => c.scores[i])) : null}</td>}
+              </tr>
+            </tbody>
+          </table>
+        )
+      })}
+      <p className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="text-muted-foreground">Total</span>
+        <span className={cn("wide nums text-lg font-bold", total < par && "text-score-under")}>
+          {total} <span className="text-sm font-normal">({parText(total - par)})</span>
+        </span>
+      </p>
+      {carry && <p className="text-xs text-muted-foreground">Holes 1 to {carry.holes} were simmed from your form.</p>}
+    </div>
   )
 }
 
@@ -646,8 +679,8 @@ export function Hud({
 
   if (s.phase === "no-gpu") return <NoGpu />
 
-  const toggles = (
-    <div className="flex flex-wrap gap-1">
+  const toggleItems = (
+    <>
       <Toggle size="sm" variant="outline" pressed={s.practice} onPressedChange={(p) => game.setPractice(p)} disabled={!address}>
         Practice swing
       </Toggle>
@@ -681,8 +714,9 @@ export function Hud({
           </Toggle>
         </>
       )}
-    </div>
+    </>
   )
+  const toggles = <div className="flex flex-wrap gap-1">{toggleItems}</div>
 
   const shotPlate = (
     <div className="grid gap-3">
@@ -786,8 +820,9 @@ export function Hud({
           <PracticeList s={s} />
           <section aria-label="Shot" className="plate pointer-events-auto grid gap-3 p-3">
             {shotPlate}
-            <div className="flex flex-wrap gap-1">
-              {toggles}
+            {/* one even grid, so the buttons read as rows of two rather than a ragged wrap */}
+            <div className="grid grid-cols-2 gap-1">
+              {toggleItems}
               <Toggle size="sm" variant="outline" pressed={setupOpen} onPressedChange={setSetupOpen}>
                 <SlidersHorizontalIcon aria-hidden data-icon="inline-start" />
                 Setup
@@ -850,7 +885,7 @@ export function Hud({
       {/* the hole from above, before the walk to the tee */}
       {s.phase === "overview" && hs && (
         <CenterBottom>
-          <section aria-labelledby="overview-title" className="plate-raised enter pointer-events-auto grid w-full max-w-md gap-3 p-6">
+          <section aria-labelledby="overview-title" className="plate-raised enter pointer-events-auto grid w-full max-w-md grid-cols-1 gap-3 p-6">
             <p className="text-sm text-muted-foreground">{s.course.name}</p>
             <h2 id="overview-title" className="wide text-3xl leading-tight font-bold">
               Hole {hs.number}
@@ -872,7 +907,7 @@ export function Hud({
       {/* holed */}
       {s.phase === "holed" && hs && (
         <CenterBottom>
-          <section aria-labelledby="holed-title" className="plate-raised enter pointer-events-auto grid w-full max-w-md gap-3 p-6">
+          <section aria-labelledby="holed-title" className="plate-raised enter pointer-events-auto grid w-full max-w-md grid-cols-1 gap-3 p-6">
             <h2 id="holed-title" className={cn("wide text-3xl font-bold", hs.strokes < hs.par && "text-score-under")}>
               {scoreName(hs.strokes, hs.par)}
             </h2>
@@ -894,7 +929,7 @@ export function Hud({
         <CenterBottom>
           <section
             aria-labelledby="over-title"
-            className="plate-raised enter pointer-events-auto grid max-h-[calc(100dvh-1.5rem)] w-full max-w-lg gap-4 overflow-y-auto overscroll-contain p-6 sm:max-h-[calc(100dvh-3rem)]"
+            className="plate-raised enter pointer-events-auto grid max-h-[calc(100dvh-1.5rem)] w-full max-w-lg grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-6 sm:max-h-[calc(100dvh-3rem)]"
           >
             <h2 id="over-title" className={cn("wide text-3xl font-bold", roundToPar(s, carry) < 0 && "text-score-under")}>
               {s.card && s.card.scores.length === 1 ? scoreName(hs.strokes, hs.par) : "Round complete"}

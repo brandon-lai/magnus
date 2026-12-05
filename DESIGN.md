@@ -310,7 +310,11 @@ the category's reflex, so Magnus goes the other way.
   plates, 12px on raised plates (an 8px child in a 4px inset).
 - Plates are plain rectangles. No skewed, angled or chevroned sports panels.
 - Score marks: a 1.5px circle (under par), two circles (two or more under), a square (over),
-  two squares (two or more over), drawn in the score's own colour, as on a scorecard.
+  two squares (two or more over), drawn in the score's own colour, as on a scorecard. The
+  first line sits inside a 20px box on a phone (28px from 640px) and the second 1px outside
+  it, so marks on neighbouring holes never touch.
+- The round card prints every hole of the round from the first tee; past nine holes it
+  splits into Out and In, each with its subtotal, so 18 holes fit a phone without scrolling.
 
 ## Components
 

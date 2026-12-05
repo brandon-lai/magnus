@@ -325,7 +325,7 @@ function RoundItem({ round: r, current, playerKey, onChange }: { round: LocalRou
                 Hole
               </th>
               {r.card.holes.map((h) => (
-                <td key={h} className="nums w-9 text-center">
+                <td key={h} className="nums w-6.5 text-center sm:w-8.5">
                   {h}
                 </td>
               ))}
