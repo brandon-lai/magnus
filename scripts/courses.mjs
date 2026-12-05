@@ -117,7 +117,7 @@ const gannetHead = {
         pot([333, -5], 2.8, 5),
         pot([347, 33], 3.0, 6, { depth: 1.2 }),
       ],
-      water: [{ shape: poly(rect(-400, 108, 800, 700)), level: -1.2, depth: 3, bank: 14, sea: true }],
+      water: [{ shape: poly(rect(-4000, 108, 4400, 4108)), level: -1.2, depth: 3, bank: 14, sea: true }],
       forests: [
         { shape: blob([150, -64], 125, 13, { wob: 0.25, seed: 4 }), kind: "Bush", spacing: 5.5, h: [1.1, 2.1], seed: 5, fill: 0.55 },
         { shape: blob([395, -38], 30, 14, { wob: 0.2, seed: 9 }), kind: "Bush", spacing: 5, h: [1.2, 2.2], seed: 6, fill: 0.6 },
@@ -261,7 +261,9 @@ function linksHole(o) {
   if (o.sea) {
     const s = o.sea === "right" ? 1 : -1
     const d = o.seaD ?? 108
-    water.push({ shape: poly(s > 0 ? rect(-400, d, L + 400, d + 600) : rect(-400, -d - 600, L + 400, -d)), level: -1.2, depth: 3, bank: 14, sea: true })
+    // The sea runs on past the far terrain (4 km round the green), so no end of it shows; the
+    // sim wanders its shore into bays and points (PreparedWater::sdf).
+    water.push({ shape: poly(s > 0 ? rect(-4000, d, L + 4000, d + 4000) : rect(-4000, -d - 4000, L + 4000, -d)), level: -1.2, depth: 3, bank: 14, sea: true })
     ridgeOfDunes(s, d - 34)
     if (s > 0) hi = Math.min(hi, d - 26)
     else lo = Math.max(lo, -d + 26)

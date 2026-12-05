@@ -16,6 +16,10 @@ use std::collections::HashMap;
 pub const CONTOUR_M: f64 = 0.05;
 /// The hole's fields are sampled every 2 m: a pixel or two at the book's scale.
 const HOLE_STEP: f64 = 2.0;
+/// The sea is contoured this far round the hole's bounds, on a coarser grid: its shore bends
+/// over tens of metres, and each crossing is bisected against the field anyway.
+const SEA_PAD: f64 = 400.0;
+const SEA_STEP: f64 = 4.0;
 /// The green's heights are sampled every 40 cm.
 const GREEN_STEP: f64 = 0.4;
 /// One fall arrow every two yards, squared up with the hole.
@@ -117,11 +121,18 @@ pub fn book(h: &Hole) -> Book {
     let green = outline(h.green_region().outline(0.25, 0.0));
     let collar = outline(h.green_region().outline(0.25, COLLAR));
     let bunkers = h.bunker_regions().map(|r| outline(r.outline(0.5, 0.0))).collect();
-    let water = h
-        .water_regions()
-        .zip(&spec.water)
-        .map(|(r, w)| Pond { pts: outline(r.outline(1.0, 0.0)), sea: w.sea })
-        .collect();
+    // A pond's edge is the drawn one. A sea's shore wanders (`Hole::water_sdf`), so it is
+    // contoured, over a box wide enough that the page never reaches the box's own edge.
+    let mut water = Vec::new();
+    for (i, (r, w)) in h.water_regions().zip(&spec.water).enumerate() {
+        if !w.sea {
+            water.push(Pond { pts: outline(r.outline(1.0, 0.0)), sea: false });
+            continue;
+        }
+        let f = |p: P2| h.water_sdf(i, p);
+        let g = Grid::sample([x0 - SEA_PAD, z0 - SEA_PAD], [x1 + SEA_PAD, z1 + SEA_PAD], SEA_STEP, true, f);
+        water.extend(loops(&g, 0.0, &f).into_iter().map(|l| Pond { pts: outline(l), sea: true }));
+    }
     let areas = h.area_regions().iter().map(|(r, s)| Patch { pts: outline(r.outline(1.0, 0.0)), surface: *s }).collect();
     let tees = h.tee_corners().into_iter().map(|c| c.map(cm)).collect();
 

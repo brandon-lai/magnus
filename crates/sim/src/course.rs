@@ -629,6 +629,35 @@ struct PreparedWater {
     level: f64,
     depth: f64,
     bank: f64,
+    /// Seed of a sea's wandering shore; None for a pond, whose edge is the drawn one.
+    shore: Option<u64>,
+}
+
+/// How far a sea's shore wanders from the straight edge a course draws, m: out to sea (a
+/// point) and in toward the land (a cove). Links holes put the out-of-bounds line 26 m inside
+/// the drawn edge, so a cove and its 14 m bank stop at it; a point is out of play anyway.
+const SHORE_OUT: f64 = 60.0;
+const SHORE_IN: f64 = 12.0;
+
+impl PreparedWater {
+    /// Signed distance to the water's edge, negative in the water. A course draws a sea as a
+    /// polygon, and its straight side read as a ruler line from the air, so a sea's edge is
+    /// pushed in and out by three scales of noise: long stretches of beach and headland, a
+    /// point or a cove every couple of hundred metres, and smaller wander within them.
+    #[inline]
+    fn sdf(&self, p: P2) -> f64 {
+        let d = self.r.sdf(p);
+        let Some(seed) = self.shore else { return d };
+        // Past these the push can't move the point across the edge or out of the bank.
+        if d > self.bank + SHORE_IN || d < -(self.bank + SHORE_OUT) {
+            return d;
+        }
+        let n = 0.5 * value_noise(seed, p[0] / 420.0, p[1] / 420.0)
+            + 0.35 * value_noise(seed ^ 0x5EA, p[0] / 160.0, p[1] / 160.0)
+            + 0.15 * value_noise(seed ^ 0xC0A57, p[0] / 60.0, p[1] / 60.0);
+        let n = clamp(1.6 * n, -1.0, 1.0);
+        d + if n > 0.0 { SHORE_OUT * n } else { SHORE_IN * n }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -697,10 +726,18 @@ impl Hole {
             .iter()
             .map(|b| PreparedBunker { r: Region::new(&b.shape), depth: b.depth, edge: b.edge.max(0.2), lip: b.lip })
             .collect();
+        let noise_seed = seed_of(&[course_seed, spec.number as u64, spec.base.seed]);
         let water = spec
             .water
             .iter()
-            .map(|w| PreparedWater { r: Region::new(&w.shape), level: w.level, depth: w.depth, bank: w.bank.max(0.5) })
+            .enumerate()
+            .map(|(i, w)| PreparedWater {
+                r: Region::new(&w.shape),
+                level: w.level,
+                depth: w.depth,
+                bank: w.bank.max(0.5),
+                shore: w.sea.then(|| seed_of(&[noise_seed, 0x5EA, i as u64])),
+            })
             .collect();
         let target = g.c;
         let tees = spec
@@ -732,7 +769,6 @@ impl Hole {
             .collect();
         let areas = spec.areas.iter().map(|a| (Region::new(&a.shape), a.surface)).collect();
         let bounds = Region::new(&Shape::Poly { pts: spec.bounds.clone() });
-        let noise_seed = seed_of(&[course_seed, spec.number as u64, spec.base.seed]);
         let mut hole = Hole {
             spec: spec.clone(),
             outer,
@@ -911,6 +947,12 @@ impl Hole {
         self.water.iter().map(|w| &w.r)
     }
 
+    /// Signed distance to the i-th water body's edge as play and the ground see it: a sea's
+    /// shore wanders from its drawn polygon (`PreparedWater::sdf`).
+    pub fn water_sdf(&self, i: usize, p: P2) -> f64 {
+        self.water[i].sdf(p)
+    }
+
     pub fn area_regions(&self) -> &[(Region, Surface)] {
         &self.areas
     }
@@ -1040,7 +1082,7 @@ impl Hole {
         }
         // Water: the bed is set by the level alone; the banks ease to just above it.
         for wt in &self.water {
-            let d = wt.r.sdf(p);
+            let d = wt.sdf(p);
             if d > wt.bank {
                 continue;
             }
@@ -1065,7 +1107,7 @@ impl Hole {
     /// Water at p: the body's surface level, if p is inside one.
     pub fn water_at(&self, p: P2) -> Option<f64> {
         for w in &self.water {
-            if w.r.sdf(p) < 0.0 {
+            if w.sdf(p) < 0.0 {
                 return Some(w.level);
             }
         }
@@ -1080,7 +1122,7 @@ impl Hole {
     /// ball bounces and rolls on).
     pub fn surface_raw(&self, p: P2) -> Surface {
         for w in &self.water {
-            if w.r.sdf(p) < 0.0 {
+            if w.sdf(p) < 0.0 {
                 return Surface::Water;
             }
         }
