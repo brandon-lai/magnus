@@ -155,69 +155,75 @@ const NAMES: &[(&str, &str, &str)] = &[
 
 /// More names, for club golfers only. The short lists above are nearly used up by the ranked
 /// field (Germany's ten by ten has 95 ranked golfers in it), and a club runs from juniors to
-/// members in their sixties, so these lean toward an older generation's names. They're kept
-/// apart so the ranked field, and every save that names it, stays exactly as it was. The
-/// United States list above is already long enough.
+/// members in their sixties, so these lean toward an older generation's names. Most of a
+/// local board is club golfers, so the family names run long, or one county amateur would
+/// have three of a name in its top ten. They're kept apart so the ranked field, and every
+/// save that names it, stays exactly as it was.
 const CLUB_NAMES: &[(&str, &str, &str)] = &[
     (
+        "United States",
+        "Mike Greg Todd Kevin Mark Rick Doug Dale Rodney Randy Darrell Russell Wade",
+        "Ballard Beckett Akins Bowman Dobbs Burkett Carver Chambers Childress Grissom Crowder Dunagan Farris Fleming Gaines Garner Goodwin Griggs Rountree Hatcher Hendrix Hinton Holcomb Hutchins Gwinn Hagood Keller Kinard Lawson Ledford McBride Medlin Merritt Norris Odom Oakley Pender Mabry Pollard Puckett Rankin Riddle Roper Rowland Sandlin Pettway Shipp Sizemore Starnes Swain Tidwell Nesbitt Truitt Underwood Waddell Weathers Whitlock Womack Burris Cantrell",
+    ),
+    (
         "England",
-        "Gary Steve Neil Paul Ian Martin Stuart Darren Craig Lee Wayne Graham",
-        "Bowes Cartwright Dawber Entwistle Fothergill Greenhalgh Hargreaves Ibbotson",
+        "Gary Steve Neil Paul Ian Nigel Stuart Darren Russell Lee Wayne Graham",
+        "Bowes Kenyon Dawber Entwistle Fothergill Greenhalgh Hargreaves Ibbotson Atherton Barraclough Bottomley Crabtree Dyson Firth Grimshaw Halstead Hepworth Holdsworth Illingworth Hinchliffe Kitching Lumb Mellor Murgatroyd Pickles Ramsden Shackleton Sutcliffe Tattersall Whitworth",
     ),
     (
         "Scotland",
-        "Alistair Douglas Gordon Kenneth Neil Stewart Graeme Duncan Archie Callum Rory Jamie Blair",
-        "Abernethy Baird Cairns Dunbar Fyfe Guthrie Kerr Lamont",
+        "Malcolm Douglas Hector Torquil Innes Stewart Graeme Duncan Archie Dougal Rory Jamie Ranald",
+        "Abernethy Baird Cairns Dunbar Fyfe Guthrie Kerr Lamont Aitken Balfour Christie Crichton Cowan Doig Erskine Fairlie Gilchrist Lumsden Imrie Johnstone Kirkwood Learmonth McAlpine Nicol Ogston Paterson Rae Shearer Tennant Wylie",
     ),
     (
         "Ireland",
-        "Brendan Colm Declan Dermot Eamon Fergal Gearoid Kevin Liam Mairtin Ruairi Sean Tomas Brian",
-        "Boylan Carrigan Delaney Fogarty Gallagher Keogh Lynch Mulcahy Nagle Prendergast Twomey",
+        "Brendan Colm Rian Dermot Eamon Fergal Gearoid Ultan Liam Mairtin Ruairi Odhran Tomas Cillian",
+        "Boylan Carrigan Delaney Fogarty Mangan Keogh Dineen Mulcahy Nagle Prendergast Twomey Ahern Barrett Corrigan Cronin Egan Flanagan Hurley Kavanagh Kehoe Lally Madden McNamara Mullins O'Keeffe O'Mahony Quigley Regan Scanlon Tracey Walsh Lyons",
     ),
     (
         "Australia",
         "Craig Shane Glenn Brett Wayne Darren Troy Jarrod",
-        "Abbott Brimble Cosgrove Delahunty Eggins Fairweather Hockley Jarvis Kilpatrick Loveday McCubbin Nankervis",
+        "Abbott Brimble Cosgrove Delahunty Eggins Fairweather Hockley Jarvis Kilpatrick Loveday McCubbin Nankervis Ashcroft Barnett Bilson Cundy Dawes Ellery Fennell Gorringe Hawkes Ingham Kirkby Lethbridge Mewett Noakes Ogden Pascoe Rodda Sarre Tonkin Tregenza",
     ),
     (
         "Japan",
-        "Hiroshi Takashi Kazuya Masato Satoru Tetsuya Yusuke Shota Kohei Tatsuya Hiroki Daisuke",
-        "Arai Endo Fukuda Goto Hirano Kubota Maeda Nomura Sasaki Tamura Ueda",
+        "Akira Takashi Kazuya Masato Satoru Tetsuya Yusuke Shota Kohei Tatsuya Hiroki Daisuke",
+        "Arai Endo Fukuda Goto Hirano Kubota Kumagai Nomura Sasaki Tamura Ueda Aoyagi Chiba Doi Fujimoto Hamada Hattori Ishida Kato Nakano Kudo Matsumoto Miura Kawaguchi Noguchi Ota Sekine Sugiyama Takeda Yokoyama Wada",
     ),
     (
         "Korea",
         "Sanghoon Kyuhwan Donghyun Youngjin Hyunsoo Taewoo Sangwoo Jiwon Hyungjun Wonjae Joonseo Inho Kyungmin Jaesung Seungho Byungchul Youngsoo Chulmin",
-        "Yoo Moon Jeon Bae Ryu Nam Ha Yang",
+        "Yoo Moon Jeon Bae Ryu Nam Ha Yang Hong Ko Son Byun Chung Ahn",
     ),
     (
         "Sweden",
         "Johan Magnus Fredrik Mattias Henrik Anders Peter Mikael Jonas Per Erik Gustav Nils Karl Olle Emil Sixten Ture",
-        "Ahlgren Berglund Dahlberg Engstrom Fagerlund Hellstrom Isaksson Jonsson Lindgren Malmberg Nyberg Ostlund Rydell Sandberg Torstensson Wennberg Akesson Holmberg",
+        "Ahlgren Berglund Dahlberg Engstrom Fagerlund Hellstrom Isaksson Jonsson Lindgren Malmberg Nyberg Ostlund Rydell Sandberg Torstensson Wennberg Akesson Holmberg Akerlund Bergkvist Dahlgren Eklund Fransson Hagstrom Holmqvist Lindblad Lofgren Norberg Rosengren Sjostrand Strandberg Wahlgren Ostberg",
     ),
     (
         "Spain",
         "Jorge Carlos Manuel Raul Ignacio Ruben Gonzalo Fernando Inigo Xabier Aitor Mikel Jon Asier Borja Daniel Rafael Luis",
-        "Agirre Beristain Elorza Garmendia Goikoetxea Ibarguen Lizarraga Mendizabal Olaizola Ormaetxea Uriarte Larrea Azpiazu Altuna Landa Etxaniz Salaberria Unanue",
+        "Agirre Beristain Elorza Garmendia Goikoetxea Ibarguen Lizarraga Mendizabal Olaizola Ormaetxea Barandiaran Larrea Azpiazu Altuna Ezkurra Etxaniz Salaberria Unanue Iriondo Zabalza Delgado Vidal Sagasti Lasarte Pascual Ibarra Elizondo Lozano Cano Prieto",
     ),
     (
         "Canada",
         "Marc Luc Pierre Denis Guy Andre Steve Dave Kevin Darren Shawn Jeff Rob Gord Ian Doug Jean Yannick",
-        "Boucher Gagnon Lavoie Fortin Belanger Pelletier Levesque Bergeron Cote Morin Poirier Leblanc Fraser Campbell MacLeod Sinclair Arsenault Doucet",
+        "Lapierre Cormier Lavoie Fortin Belanger Pelletier Levesque Bergeron Cote Morin Poirier Leblanc Fraser Campbell MacLeod Sinclair Arsenault Doucet Gaudreault Brennan Chisholm Dunphy Fitzgerald Gillis Hebert MacDonald MacIsaac McNeil Murchison Paquette Proulx Simard Theriault",
     ),
     (
         "Argentina",
-        "Facundo Nicolas Martin Federico Gonzalo Ignacio Maximiliano Ezequiel Leandro Matias Sebastian Diego Pablo Hernan Ramiro Gaston Lucas Emiliano Andres Juan",
-        "Acosta Benitez Cardozo Dominguez Escalante Arce Godoy Herrera Juarez Ledesma Medina Navarro Olmedo Paz Rios Sosa Toledo Vera Bravo Correa",
+        "Facundo Nicolas Martin Federico Gonzalo Ignacio Maximiliano Ezequiel Leandro Matias Esteban Diego Pablo Hernan Ramiro Gaston Osvaldo Emiliano Andres Juan",
+        "Aguirre Benitez Cardozo Galvan Escalante Arce Godoy Herrera Juarez Ledesma Maidana Navarro Olmedo Paz Rios Sosa Toledo Vera Bravo Sarmiento Alvarez Barrios Cabral Cuello Figueroa Lucena Moyano Pereyra Ponce Rojas Suarez Villalba",
     ),
     (
         "Germany",
-        "Thomas Stefan Andreas Matthias Christian Markus Michael Jan Sebastian Daniel Philipp Maximilian Julian Fabian Dominik Sven Uwe Jens Dirk Holger",
-        "Achterberg Bachmann Dreyer Ebert Fiedler Haberland Hartwig Jaeckel Kessler Lorenz Mahler Nagel Pfeiffer Rademacher Seidel Thiele Vogt Wagner Ziegler Brandt",
+        "Thomas Stefan Andreas Matthias Christian Markus Rainer Jan Sebastian Daniel Philipp Maximilian Julian Fabian Dominik Sven Uwe Jens Dirk Holger",
+        "Achterberg Bachmann Dreyer Ebert Fiedler Haberland Hartwig Jaeckel Kessler Lorenz Mahler Nagel Pfeiffer Rademacher Seidel Thiele Vogt Wagner Ziegler Wiegand Albrecht Baumann Engel Franke Graf Hoffmann Jung Kampmann Krause Hartmann Neumann Roth Schuster Weber Winkler",
     ),
     (
         "Denmark",
-        "Christian Morten Henrik Lars Jens Torben Soren Niels Jesper Jakob Simon Nikolaj Mathias Tobias Kristian Bo Ulrik Asger Villads",
-        "Aagaard Bisgaard Dalsgaard Kragh Graversen Hvidberg Juhl Klitgaard Lauritsen Mogensen Nygaard Overgaard Rask Skou Thomsen Vinther Westergaard Brix Lindholm",
+        "Christian Morten Henrik Lars Jens Torben Soren Niels Jesper Jakob Simon Valdemar Mathias Tobias Kristian Bo Ulrik Asger Villads",
+        "Aagaard Bisgaard Dalsgaard Kragh Graversen Hvidberg Juhl Klitgaard Lauritsen Mogensen Nygaard Overgaard Gadegaard Halberg Bastholm Vinther Westergaard Brix Lindholm Birk Kjeldgaard Dahl Ebbesen Frandsen Holst Kaergaard Lund Nissen Paludan Riis Stampe",
     ),
 ];
 
@@ -313,8 +319,14 @@ pub fn normal(name: &str) -> String {
     out
 }
 
+/// Real golfers found on the lists after launch. Leaving a name out of the draw moves every
+/// golfer drawn after it, and a save keeps its world as golfer ids, so a career would wake up
+/// among strangers. `generate` draws as it did at launch, then gives these golfers a new family
+/// name in place: same golfer, same id, same ranking points.
+const LATE_BLOCKLIST: &[&str] = &["Chris Stroud"];
+
 fn blocked_set() -> BTreeSet<String> {
-    BLOCKLIST.iter().map(|b| normal(b)).collect()
+    BLOCKLIST.iter().chain(LATE_BLOCKLIST).map(|b| normal(b)).collect()
 }
 
 pub fn is_blocked(name: &str) -> bool {
@@ -388,8 +400,29 @@ fn pick_country(rng: &mut Rng) -> usize {
 
 /// Build the field. Same seed, same field, on every platform.
 pub fn generate(seed: u64, size: usize) -> Vec<Golfer> {
-    let lists = lists();
+    let (mut out, mut taken) = draw(seed, size);
+    let late: BTreeSet<String> = LATE_BLOCKLIST.iter().map(|b| normal(b)).collect();
     let blocked = blocked_set();
+    for g in out.iter_mut().filter(|g| late.contains(&normal(&g.name()))) {
+        let (_, _, lasts) = club_lists(&g.country).expect("every ranked country has lists");
+        let start = Rng::new(seed_of(&[seed, 0x6c61_7465, g.id as u64])).below(lasts.len() as u64) as usize;
+        let last = (0..lasts.len())
+            .map(|k| lasts[(start + k) % lasts.len()])
+            .find(|l| {
+                let n = normal(&format!("{} {}", g.first, l));
+                !blocked.contains(&n) && !taken.contains(&n)
+            })
+            .expect("a family name is free for a renamed golfer");
+        taken.insert(normal(&format!("{} {}", g.first, last)));
+        g.last = last.to_string();
+    }
+    out
+}
+
+/// The field as drawn, before `LATE_BLOCKLIST` renames, and every name it used.
+fn draw(seed: u64, size: usize) -> (Vec<Golfer>, BTreeSet<String>) {
+    let lists = lists();
+    let blocked: BTreeSet<String> = BLOCKLIST.iter().map(|b| normal(b)).collect();
     let mut rng = Rng::new(seed_of(&[seed, 0x6669_656c_64]));
     let mut taken: BTreeSet<String> = BTreeSet::new();
     let mut out = Vec::with_capacity(size);
@@ -462,7 +495,7 @@ pub fn generate(seed: u64, size: usize) -> Vec<Golfer> {
             composure,
         });
     }
-    out
+    (out, taken)
 }
 
 /// How many club golfers a career gets: enough for a 144-player state amateur in a week
@@ -565,6 +598,29 @@ mod tests {
     }
 
     #[test]
+    fn late_blocked_names_are_renamed_in_place() {
+        let late: BTreeSet<String> = LATE_BLOCKLIST.iter().map(|b| normal(b)).collect();
+        let mut renamed = 0;
+        for seed in 0..40u64 {
+            let (drawn, _) = draw(seed, FIELD_SIZE);
+            let field = generate(seed, FIELD_SIZE);
+            assert_eq!(drawn.len(), field.len());
+            for (d, g) in drawn.iter().zip(&field) {
+                if late.contains(&normal(&d.name())) {
+                    renamed += 1;
+                    assert_ne!(d.last, g.last, "seed {seed} kept {}", d.name());
+                    assert_eq!(Golfer { last: d.last.clone(), ..g.clone() }, *d, "seed {seed}: only the family name changes");
+                } else {
+                    assert_eq!(d, g, "seed {seed}: golfer {} moved", d.id);
+                }
+            }
+            let names: BTreeSet<String> = field.iter().map(|g| normal(&g.name())).collect();
+            assert_eq!(names.len(), field.len(), "seed {seed}: a rename repeated a name");
+        }
+        assert!(renamed > 0, "no seed drew a late-blocked name, so the rename went untested");
+    }
+
+    #[test]
     fn abilities_sit_in_an_amateur_range() {
         let f = generate(7, FIELD_SIZE);
         let elite: Vec<&Golfer> = f.iter().filter(|g| g.tier == Tier::Elite).collect();
@@ -609,7 +665,15 @@ mod tests {
             let (_, firsts, lasts) = club_lists(country).expect("every club list is a ranked country's");
             assert_eq!(firsts.iter().collect::<BTreeSet<_>>().len(), firsts.len(), "{country}: a given name is listed twice");
             assert_eq!(lasts.iter().collect::<BTreeSet<_>>().len(), lasts.len(), "{country}: a family name is listed twice");
-            sizes.push((*country, club(7, country, CLUB_SIZE, &f).len()));
+            let members = club(7, country, CLUB_SIZE, &f);
+            // Local boards are mostly club golfers: no family name may be one in sixteen of them.
+            let mut counts = std::collections::BTreeMap::new();
+            for g in &members {
+                *counts.entry(g.last.as_str()).or_insert(0usize) += 1;
+            }
+            let most = counts.values().max().copied().unwrap_or(0);
+            assert!(most * 16 <= members.len(), "{country}: {most} of {} share a family name", members.len());
+            sizes.push((*country, members.len()));
         }
         assert!(sizes.iter().all(|(_, n)| *n == CLUB_SIZE), "{sizes:?}");
         assert!(club(7, "Atlantis", CLUB_SIZE, &f).is_empty());
