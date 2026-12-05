@@ -283,6 +283,13 @@ async function key(k, code = k, vk = 0, text) {
 }
 // The overview button takes autoFocus; blur it so the window handler (the same game.next()) gets the key.
 const enter = async () => { await js("document.activeElement && document.activeElement.blur()"); await key("Enter", "Enter", 13, "\r") }
+// A keyboard player's Enter: whatever holds focus takes it, as it would for a person. Returns what
+// had focus, so a log shows which control (or the page's own Enter) started the walk.
+const enterAsIs = async () => {
+  const focus = await js(`(() => { const e = document.activeElement; return !e || e === document.body ? "page" : (e.getAttribute("aria-label") || e.textContent || e.tagName).trim().slice(0, 40) })()`)
+  await key("Enter", "Enter", 13, "\r")
+  return focus
+}
 
 // --- strokes --------------------------------------------------------------------------------------
 
@@ -435,7 +442,7 @@ const DEV_NAME = { mouse: "Mouse", touch: "Touch", gamepad: "Gamepad" }
 async function botRound({ holes = Infinity, tag = "", seedBase = 1000 } = {}) {
   await sleep(1500)
   await shot(`${tag}01-overview`)
-  await enter()
+  log("overview enter", JSON.stringify({ hole: await js(`${STATE}.hole.number`), focus: await enterAsIs() }))
   await waitFor(`${STATE}.phase !== "overview"`, 30000)
   const shots = []
   const times = []
@@ -452,7 +459,7 @@ async function botRound({ holes = Infinity, tag = "", seedBase = 1000 } = {}) {
     if (p === "overview") {
       // The next hole of a multi-hole round opens on its overview.
       await sleep(1000)
-      await enter()
+      log("overview enter", JSON.stringify({ hole: await js(`${STATE}.hole.number`), focus: await enterAsIs() }))
       await waitFor(`${STATE}.phase !== "overview"`, 30000)
       t0 = Date.now()
       continue
@@ -462,7 +469,7 @@ async function botRound({ holes = Infinity, tag = "", seedBase = 1000 } = {}) {
       await sleep(2500)
       await shot(`${tag}holed`)
       if (++holed >= holes) break
-      await enter()
+      await enterAsIs()
       t0 = Date.now()
       continue
     }
