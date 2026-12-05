@@ -404,8 +404,6 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
   const [err, setErr] = React.useState<string | null>(null)
   const [status, setStatus] = React.useState("")
   const [board, setBoard] = React.useState<E.Result | null>(null)
-  // Ties can run a board past its scroller; bring your own row into view as it opens.
-  const showMe = React.useCallback((el: HTMLTableRowElement | null) => el?.scrollIntoView({ block: "nearest" }), [])
   const c = save.career
   const field = React.useMemo(() => (sim ? fieldFor(sim, c.seed) : null), [sim, c.seed])
 
@@ -440,6 +438,9 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
   }
 
   const need = owed(c, save.played)
+  // With nothing entered from this week on, a skip has no event to stop at and plays out the
+  // season, so the button says that instead.
+  const entryAhead = c.entries.some((x) => Number(x.key.split("@")[1]) >= c.week)
 
   const step = async (toNextEntry: boolean) => {
     if (!sim || !field) return
@@ -451,13 +452,16 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
         const out = E.advance(cur, sim, field, played)
         if (out.needsPlay) break
         const r = out.career.results.at(-1)
-        if (r && r.season === cur.season && r.week === cur.week && r !== cur.results.at(-1)) {
+        // A finished event ends the skip too, so every board is seen and the weeks after it are
+        // still yours to plan.
+        const finished = !!r && r.season === cur.season && r.week === cur.week && r !== cur.results.at(-1)
+        if (finished) {
           setBoard(r)
           played = {}
         }
         cur = out.career
         weeks++
-        if (!toNextEntry || cur.exit || cur.pending || cur.season !== c.season || weeks > 52) break
+        if (finished || !toNextEntry || cur.exit || cur.pending || cur.season !== c.season || weeks > 52) break
         if (cur.entries.some((x) => Number(x.key.split("@")[1]) === cur.week)) break
       }
     } catch (e) {
@@ -533,7 +537,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
             Play out week {c.week}
           </Button>
           <Button size="lg" variant="secondary" disabled={!sim} onClick={() => void step(true)}>
-            Skip to your next event
+            {entryAhead ? "Skip to your next event" : "Play out the season"}
           </Button>
         </div>
       )}
@@ -591,10 +595,13 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
                   Season {board.season}, week {board.week}. You finished {board.made_cut ? place(board.pos, board.tied) : "outside the cut"} of {board.field}, {E.toPar(board.to_par)}.
                 </DialogDescription>
               </DialogHeader>
-              <div className="max-h-[60dvh] overflow-y-auto overscroll-contain">
+              {/* The board opens at the top, so the winner shows. The column header stays put while it
+                  scrolls, and your own row is held at the bottom edge until you reach it. Sticky
+                  needs this div to be the scroller, so the table's own wrapper doesn't clip. */}
+              <div className="max-h-[60dvh] overflow-y-auto overscroll-contain [&>[data-slot=table-container]]:overflow-visible">
                 <Table>
                   <TableCaption className="sr-only">Leaderboard</TableCaption>
-                  <TableHeader>
+                  <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-popover [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
                     <TableRow>
                       <TableHead className="w-14">Pos</TableHead>
                       <TableHead>Player</TableHead>
@@ -603,7 +610,11 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
                   </TableHeader>
                   <TableBody>
                     {board.board.map((l) => (
-                      <TableRow key={l.id} ref={l.id === E.ME ? showMe : undefined} data-state={l.id === E.ME ? "selected" : undefined} className={cn(l.id === E.ME && "font-semibold")}>
+                      <TableRow
+                        key={l.id}
+                        data-state={l.id === E.ME ? "selected" : undefined}
+                        className={cn(l.id === E.ME && "font-semibold [&>td]:sticky [&>td]:bottom-0 [&>td]:bg-secondary [&>td]:shadow-[inset_0_1px_0_var(--border)]")}
+                      >
                         <TableCell className="nums">{l.made_cut ? place(l.pos, l.tied) : "MC"}</TableCell>
                         <TableCell>{field ? nameOf(c, field, l.id) : l.id === E.ME ? c.name : "…"}</TableCell>
                         <TableCell className="nums text-right">{E.toPar(l.to_par)}</TableCell>
@@ -620,7 +631,8 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={c.pending === "path"}>
+      {/* At a season's end the last event's board comes first; the offer waits until it's closed. */}
+      <Dialog open={c.pending === "path" && !board}>
         <DialogContent showCloseButton={false} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Next season</DialogTitle>

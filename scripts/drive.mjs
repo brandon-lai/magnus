@@ -7,7 +7,9 @@
 //            the stroke is then made with real input events, so the game reads it like a
 //            player's). REC=out.mp4 records it; SHOTS=dir saves captures along the way
 //            (ADDR=1 adds every address, not just the first); HOLES=n stops once n holes
-//            are holed.
+//            are holed. On /play?weekly=1, TRACE_OUT=file.json writes the finished round as
+//            /api/verify takes it (trace, claimed card, fingerprint), plus the week and the
+//            server's verdict, so the check can be replayed against any deploy with curl.
 //   effects  swings with chosen strokes, to show each input effect points the right way:
 //            stroke speed → club speed, stroke direction → path, face → curve.
 //   load     cold load at 50 Mbps with the cache off: time and bytes to the first swing.
@@ -515,6 +517,11 @@ async function playHole() {
   const NOTE = `document.getElementById("over-title")?.closest("section")?.querySelector("[role=status]")?.textContent ?? ""`
   await waitFor(`!(${NOTE}).includes("Checking")`, 60000).catch(() => {})
   await shot("04-round-over")
+  if (process.env.TRACE_OUT) {
+    const body = await js(`new Promise((ok, no) => { const q = indexedDB.open("magnus"); q.onerror = () => no(q.error); q.onsuccess = () => { const a = q.result.transaction("weekly").objectStore("weekly").getAll(); a.onsuccess = () => { const r = a.result.sort((x, y) => y.finished - x.finished)[0]; ok(r ? JSON.stringify({ week: r.week, check: r.check, trace: r.trace, claimed: r.card.scores, fingerprint: r.fingerprint }) : null) } } })`)
+    if (!body) throw new Error("TRACE_OUT: this profile has no weekly round")
+    writeFileSync(process.env.TRACE_OUT, body)
+  }
   if (process.env.REC) await stopRec(process.env.REC)
   const save = process.env.CAREER_PRE
     ? await js(`new Promise((ok) => { const q = indexedDB.open("magnus"); q.onsuccess = () => { const r = q.result.transaction("careers").objectStore("careers").get(new URLSearchParams(location.search).get("career")); r.onsuccess = () => ok({ played: r.result.played, week: r.result.career.week }) } })`)
@@ -556,7 +563,7 @@ const withText = (sel, text) => `[...document.querySelectorAll(${JSON.stringify(
 const HUB = `(() => {
   const q = (sel, t) => [...document.querySelectorAll(sel)].find((e) => e.textContent.trim().startsWith(t))
   const play = q("main a", "Play round")
-  const next = q("main button", "Skip to your next event")
+  const next = q("main button", "Skip to your next event") ?? q("main button", "Play out the season")
   const dlg = document.querySelector("[role=dialog]")
   const end = document.getElementById("end-title")
   if (!play && !next && !dlg && !end) return null
@@ -714,10 +721,11 @@ async function season() {
         continue
       }
     }
-    // Nothing to enter: skip ahead. A plan entry's key is learned when its play link appears.
+    // Nothing to enter: skip ahead (with nothing entered, the button plays out the season). A
+    // plan entry's key is learned when its play link appears.
     const before = h.meta
     const t = Date.now()
-    await press(withText("main button", "Skip to your next event"))
+    await press(`(${withText("main button", "Skip to your next event")}) ?? (${withText("main button", "Play out the season")})`)
     h = await waitFor(`(() => { const h = ${HUB}; return h && (h.meta !== ${JSON.stringify(before)} || h.play || h.dialog || h.end) && h })()`, 120000)
     mark("skipped", { from: before.replace(/^.*?season/i, "season"), to: h.meta.replace(/^.*?season/i, "season"), ms: Date.now() - t, status: h.status })
     if (h.play) {
@@ -1335,7 +1343,7 @@ async function keys() {
   await js(`document.getElementById("golfer-name").focus()`)
   await send("Input.insertText", { text: "Ada Kerr" })
   await enterKey(btn("Start the career"))
-  await waitFor(`!!${btn("Skip to your next event")}`, 30000)
+  await waitFor(`!!${btn("Play out the season")}`, 30000)
   await sleep(600)
   walks.push(await tabWalk("/career: hub, schedule"))
   const tabs = await js(`[...document.querySelectorAll("[role=tab]")].map((t) => t.textContent.trim())`)
