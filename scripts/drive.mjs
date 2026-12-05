@@ -272,6 +272,12 @@ async function stopRec(out) {
 async function shot(name) {
   if (!process.env.SHOTS) return
   mkdirSync(process.env.SHOTS, { recursive: true })
+  // Reduced motion keeps an opacity fade, so a capture taken as a dialog opens shows it half there.
+  // Wait for every finite animation to finish (capped), not for the canvas's endless ones.
+  await js(`Promise.race([
+    Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
+    new Promise((r) => setTimeout(r, 2000)),
+  ]).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))`)
   const r = await send("Page.captureScreenshot", { format: "png" })
   writeFileSync(join(process.env.SHOTS, `${name}.png`), Buffer.from(r.result.data, "base64"))
   log("shot", name)

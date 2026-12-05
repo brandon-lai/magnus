@@ -2,16 +2,24 @@
 // with the mirrored sim wind (taller parts more, by height squared, as a cantilever does).
 
 import * as THREE from "three/webgpu"
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
+import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js"
 import {
   Fn,
   float,
   fract,
+  fwidth,
   instanceIndex,
   instancedBufferAttribute,
+  length,
+  mix,
+  mx_cell_noise_float,
+  mx_noise_float,
+  normalLocal,
   positionGeometry,
   positionLocal,
   sin,
+  smoothstep,
+  step,
   uniform,
   vec3,
   vertexColor,
@@ -53,7 +61,7 @@ const hex = (h: string): RGB => {
 }
 
 /** A lumpy blob of foliage: an icosphere pushed about by noise, coloured per vertex. */
-function blob(c: [number, number, number], r: [number, number, number], detail: number, seed: number, col: RGB, alt?: { col: RGB; share: number }) {
+function blob(c: [number, number, number], r: [number, number, number], detail: number, seed: number, col: RGB) {
   const g = new THREE.IcosahedronGeometry(1, detail)
   const p = g.attributes.position as THREE.BufferAttribute
   const colors = new Float32Array(p.count * 3)
@@ -65,14 +73,20 @@ function blob(c: [number, number, number], r: [number, number, number], detail: 
     const k = 0.78 + n * 0.45
     p.setXYZ(i, c[0] + x * r[0] * k, c[1] + y * r[1] * k, c[2] + z * r[2] * k)
     const shade = 0.75 + 0.5 * vnoise(x * 4 - seed, y * 4, z * 4) + 0.18 * y
-    let cc = col
-    if (alt && hash3(i, seed, 7) < alt.share) cc = alt.col
-    colors.set([cc[0] * shade, cc[1] * shade, cc[2] * shade], i * 3)
+    colors.set([col[0] * shade, col[1] * shade, col[2] * shade], i * 3)
   }
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3))
   g.deleteAttribute("uv")
   g.computeVertexNormals()
   return g
+}
+
+/** Shades a blob smooth: the icosphere repeats each corner per face, and flat faces read as rock. */
+function soften(g: THREE.BufferGeometry) {
+  g.deleteAttribute("normal")
+  const m = mergeVertices(g, 1e-4)
+  m.computeVertexNormals()
+  return m.toNonIndexed()
 }
 
 function trunk(h0: number, h1: number, r0: number, r1: number, col: RGB, lean = 0) {
@@ -94,16 +108,17 @@ function merge(kind: TreeKind, parts: THREE.BufferGeometry[]) {
   return g
 }
 
+const GORSE_LEAF = hex("#3b4a20")
+const GORSE_FLOWER = hex("#d8b11f")
+
 function kindGeometry(kind: TreeKind): THREE.BufferGeometry {
   switch (kind) {
     case "Bush": {
-      // Gorse: a dense dark mound with yellow flowers through it.
-      const leaf = hex("#3b4a20")
-      const flower = { col: hex("#d8b11f"), share: 0.16 }
+      // Gorse: a dense dark mound, shaded smooth. Its flowers are specks drawn per pixel (Trees).
       return merge(kind, [
-        blob([0, 0.42, 0], [0.95, 0.55, 0.9], 3, 1.3, leaf, flower),
-        blob([0.35, 0.36, 0.25], [0.6, 0.42, 0.55], 2, 4.1, leaf, flower),
-        blob([-0.4, 0.32, -0.2], [0.55, 0.36, 0.6], 2, 7.7, leaf, flower),
+        soften(blob([0, 0.42, 0], [0.95, 0.55, 0.9], 3, 1.3, GORSE_LEAF)),
+        soften(blob([0.35, 0.36, 0.25], [0.6, 0.42, 0.55], 2, 4.1, GORSE_LEAF)),
+        soften(blob([-0.4, 0.32, -0.2], [0.55, 0.36, 0.6], 2, 7.7, GORSE_LEAF)),
       ])
     }
     case "Pine": {
@@ -208,7 +223,18 @@ export class Trees {
       mat.positionNode = sway()
       const tint = Fn(() => {
         const h = fract(sin(float(instanceIndex).mul(78.233)).mul(12543.13))
-        return vertexColor().rgb.mul(h.mul(0.3).add(0.85))
+        const base = vertexColor().rgb.mul(h.mul(0.3).add(0.85))
+        if (kind !== "Bush") return base
+        // Gorse in flower: yellow specks a few centimetres across, in clumps, thicker on top.
+        // Painted per vertex they smeared across whole faces and the mounds read as camouflage.
+        const p = positionGeometry.mul(16).add(h.mul(37))
+        const clump = mx_noise_float(positionGeometry.mul(2.3).add(h.mul(11))).mul(0.5).add(0.5)
+        const share = clump.mul(0.32).add(normalLocal.y.mul(0.08)).clamp(0.02, 0.38)
+        const speck = step(mx_cell_noise_float(p), share)
+        // Specks smaller than a pixel would shimmer, so far bushes take the specks' share instead.
+        const flowers = mix(speck, share, smoothstep(0.5, 1.5, length(fwidth(p))))
+        const ratio = vec3(...GORSE_FLOWER.map((f, i) => f / GORSE_LEAF[i]))
+        return base.mul(mix(vec3(1), ratio, flowers))
       })
       mat.colorNode = tint()
       const mesh = new THREE.InstancedMesh(geo, mat, list.length)

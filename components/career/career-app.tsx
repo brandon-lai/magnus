@@ -827,7 +827,11 @@ function Ranking({ c, field }: { c: E.Career; field: E.Golfer[] }) {
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground">Rivals are the golfers you keep finishing near. Play a few events.</p>
+          <p className="text-sm text-muted-foreground">
+            {c.results.length
+              ? "Rivals are the golfers you keep finishing near. None has finished within five places of you twice yet."
+              : "Rivals are the golfers you keep finishing near. Play a few events."}
+          </p>
         )}
         <p className="text-xs text-muted-foreground">Every golfer here is generated. None is a real player.</p>
       </section>
