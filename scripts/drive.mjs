@@ -573,7 +573,8 @@ const HUB = `(() => {
   const next = q("main button", "Skip to your next event") ?? q("main button", "Play out the season")
   const dlg = document.querySelector("[role=dialog]")
   const end = document.getElementById("end-title")
-  if (!play && !next && !dlg && !end) return null
+  const offer = document.getElementById("offer-title")
+  if (!play && !next && !dlg && !end && !offer) return null
   return {
     meta: document.querySelector("main header p.nums")?.textContent ?? "",
     owed: document.getElementById("owed-title")?.textContent ?? null,
@@ -581,6 +582,7 @@ const HUB = `(() => {
     ready: !!(next && !next.disabled),
     dialog: dlg ? (dlg.querySelector("h2")?.textContent ?? "dialog") : null,
     end: end ? end.textContent : null,
+    offer: offer ? offer.textContent : null,
     status: document.querySelector("main > p[role=status]")?.textContent ?? "",
     money: [...document.querySelectorAll("main header dt")].find((d) => d.textContent === "Money")?.nextElementSibling?.textContent ?? "",
   }
@@ -606,7 +608,7 @@ async function season() {
     log(what, JSON.stringify(extra))
   }
   const seasonOf = (meta) => Number(/season (\d+)/i.exec(meta)?.[1] ?? 0)
-  const ready = () => waitFor(`(() => { const h = ${HUB}; return h && (h.ready || h.play || h.dialog || h.end) && h })()`, 120000)
+  const ready = () => waitFor(`(() => { const h = ${HUB}; return h && (h.ready || h.play || h.dialog || h.end || h.offer) && h })()`, 120000)
 
   await send("Page.navigate", { url: new URL("/career", baseUrl).href })
   await waitFor(`!!document.getElementById("golfer-name")`, 60000)
@@ -634,9 +636,9 @@ async function season() {
       ended = { exit: h.end }
       break
     }
-    if (h.dialog === "Next season") {
+    if (h.offer) {
       await shot("90-next-season")
-      mark("next season offer")
+      mark("next season offer", { focus: await js(`document.activeElement?.id ?? document.activeElement?.tagName`) })
       ended = { offer: true }
       break
     }
@@ -733,7 +735,7 @@ async function season() {
     const before = h.meta
     const t = Date.now()
     await press(`(${withText("main button", "Skip to your next event")}) ?? (${withText("main button", "Play out the season")})`)
-    h = await waitFor(`(() => { const h = ${HUB}; return h && (h.meta !== ${JSON.stringify(before)} || h.play || h.dialog || h.end) && h })()`, 120000)
+    h = await waitFor(`(() => { const h = ${HUB}; return h && (h.meta !== ${JSON.stringify(before)} || h.play || h.dialog || h.end || h.offer) && h })()`, 120000)
     mark("skipped", { from: before.replace(/^.*?season/i, "season"), to: h.meta.replace(/^.*?season/i, "season"), ms: Date.now() - t, status: h.status })
     if (h.play) {
       const u = new URL(h.play, baseUrl)

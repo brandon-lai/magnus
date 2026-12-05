@@ -509,7 +509,9 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
         {status}
       </p>
 
-      {need ? (
+      {c.pending === "path" && !board ? (
+        <Offer onChoose={(path) => act((x) => E.choosePath(x, path))} />
+      ) : need ? (
         <section aria-labelledby="owed-title" className="plate-raised grid gap-3 p-4">
           <h2 id="owed-title" className="semiwide text-lg font-semibold">
             {E.title(need.slot.event, c, need.slot.week)}: round {need.round} of {need.rounds}
@@ -631,24 +633,33 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
         </DialogContent>
       </Dialog>
 
-      {/* At a season's end the last event's board comes first; the offer waits until it's closed. */}
-      <Dialog open={c.pending === "path" && !board}>
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Next season</DialogTitle>
-            <DialogDescription>A college team has offered you a place. Take it, or play the amateur circuit on your own.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => act((x) => E.choosePath(x, "independent"))}>
-              Play independent
-            </Button>
-            <Button autoFocus onClick={() => act((x) => E.choosePath(x, "college"))}>
-              Go to college
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </main>
+  )
+}
+
+/**
+ * The season's-end choice, in the page rather than a dialog, so the season's results, ranking
+ * and news stay open to read before you decide. It waits until the last event's board is
+ * closed. Focus goes to its heading, not a choice, so no stray Enter decides a career.
+ */
+function Offer({ onChoose }: { onChoose: (path: "college" | "independent") => void }) {
+  const title = React.useRef<HTMLHeadingElement>(null)
+  React.useEffect(() => title.current?.focus(), [])
+  return (
+    <section aria-labelledby="offer-title" className="plate-raised grid gap-3 p-4">
+      <h2 id="offer-title" ref={title} tabIndex={-1} className="semiwide w-fit text-lg font-semibold">
+        Next season
+      </h2>
+      <p className="text-sm text-muted-foreground">A college team has offered you a place. Take it, or play the amateur circuit on your own. Your season stays in the tabs below while you decide.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="lg" onClick={() => onChoose("college")}>
+          Go to college
+        </Button>
+        <Button size="lg" variant="outline" onClick={() => onChoose("independent")}>
+          Play independent
+        </Button>
+      </div>
+    </section>
   )
 }
 
