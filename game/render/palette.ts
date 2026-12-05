@@ -32,14 +32,17 @@ const LINKS: Palette = {
   Fairway: { a: "#7a9844", b: "#9aa258", mix: 0.35, stripe: 1, width: 4.5, roughness: 0.85, grass: 0.012 },
   FirstCut: { a: "#6c8a3a", b: "#8f9654", mix: 0.35, stripe: 0.25, width: 2, roughness: 0.9, grass: 0.035 },
   Rough: { a: "#5f7a34", b: "#9b915c", mix: 0.45, stripe: 0, width: 1, roughness: 0.95, grass: 0.08 },
-  DeepRough: { a: "#8d8750", b: "#b3a46c", mix: 0.6, stripe: 0, width: 1, roughness: 1, grass: 0.35 },
+  // Fescue: an olive base with straw where it has gone over. The straw used to be most of it and
+  // nearly the bunker's own colour, so from the tee and from above the links read as sand dunes.
+  // Now the average sits darker and greener than any sand and paler than the green rough.
+  DeepRough: { a: "#6a7042", b: "#a89d62", mix: 0.35, stripe: 0, width: 1, roughness: 1, grass: 0.35 },
   Fringe: { a: "#6c943f", b: "#7f9d4a", mix: 0.15, stripe: 0.5, width: 1.1, roughness: 0.8, grass: 0.008 },
   Green: { a: "#6a9840", b: "#78a04a", mix: 0.12, stripe: 0.55, width: 1.1, roughness: 0.75, grass: 0.004 },
   Bunker: { a: "#b8a885", b: "#a39371", mix: 0.4, stripe: 0, width: 1, roughness: 1, grass: 0 },
   Water: { a: "#5d5a48", b: "#4d4b3c", mix: 0.3, stripe: 0, width: 1, roughness: 1, grass: 0 },
   PineStraw: { a: "#7d6440", b: "#5f4c30", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0 },
   Waste: { a: "#a8997a", b: "#8a8460", mix: 0.5, stripe: 0, width: 1, roughness: 1, grass: 0.02, blades: 0.25 },
-  OutOfBounds: { a: "#8d8750", b: "#b3a46c", mix: 0.6, stripe: 0, width: 1, roughness: 1, grass: 0.35 },
+  OutOfBounds: { a: "#6a7042", b: "#a89d62", mix: 0.35, stripe: 0, width: 1, roughness: 1, grass: 0.35 },
 }
 
 const HEATHLAND: Palette = {
