@@ -47,6 +47,7 @@
 // Only the Chrome this script starts is ever stopped.
 import { spawn, execFileSync } from "node:child_process"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -59,7 +60,16 @@ const W = Number(width)
 const H = Number(height)
 const DEVICE = process.env.DEVICE ?? "mouse"
 const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-const PORT = 9200 + Math.floor(Math.random() * 700)
+// A port the OS says is free. A random pick can land on another agent's headless Chrome on this
+// Mac, and the driver would then attach to that browser and drive it.
+const PORT = await new Promise((resolve, reject) => {
+  const s = createServer()
+  s.once("error", reject)
+  s.listen(0, "127.0.0.1", () => {
+    const { port } = s.address()
+    s.close(() => resolve(port))
+  })
+})
 const profile = join(tmpdir(), `magnus-drive-${PORT}`)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...a) => console.error("[drive]", ...a)
@@ -96,6 +106,7 @@ function done(code) {
   process.exit(code)
 }
 process.on("SIGINT", () => done(130))
+process.on("SIGTERM", () => done(143))
 
 let target
 for (let i = 0; i < 80 && !target; i++) {
