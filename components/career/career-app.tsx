@@ -405,7 +405,7 @@ function Hub({ initial, onLeave }: { initial: Save; onLeave: () => void }) {
   const [status, setStatus] = React.useState("")
   const [board, setBoard] = React.useState<E.Result | null>(null)
   const c = save.career
-  const field = React.useMemo(() => (sim ? fieldFor(sim, c.seed) : null), [sim, c.seed])
+  const field = React.useMemo(() => (sim ? fieldFor(sim, c.seed, c.country) : null), [sim, c.seed, c.country])
 
   React.useEffect(() => {
     let live = true

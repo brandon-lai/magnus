@@ -55,8 +55,9 @@ enum Cmd {
     /// golfer's choice for the current ball. Play never calls it, and its stroke still has
     /// to be made through the real input path to count.
     BotShot { device: Device, seed: u64 },
-    /// The career's generated field: every golfer, from one seed.
-    Field { seed: u64, #[serde(default)] size: Option<usize> },
+    /// The career's generated field: every ranked golfer, from one seed, then the club golfers
+    /// of `country` (the player's) when it is given.
+    Field { seed: u64, #[serde(default)] size: Option<usize>, #[serde(default)] country: Option<String> },
     /// One simulated event: leaderboard, cut, bracket and ranking points.
     Event { spec: EventSpec, entrants: Vec<Entrant>, seed: u64 },
     /// Whether a name is a real professional's, for names other players will see.
@@ -326,7 +327,14 @@ impl Engine {
                         "bits": r.bits.iter().map(|b| format!("{b:016x}")).collect::<Vec<_>>(),
                         "fingerprint": fingerprint(&r.bits) })
             }
-            Cmd::Field { seed, size } => json!(crate::field::generate(seed, size.unwrap_or(crate::field::FIELD_SIZE).min(6000))),
+            Cmd::Field { seed, size, country } => {
+                let mut f = crate::field::generate(seed, size.unwrap_or(crate::field::FIELD_SIZE).min(6000));
+                if let Some(country) = country {
+                    let club = crate::field::club(seed, &country, crate::field::CLUB_SIZE, &f);
+                    f.extend(club);
+                }
+                json!(f)
+            }
             Cmd::Blocked { name } => json!({ "blocked": crate::field::is_blocked(&name) }),
             Cmd::Event { spec, entrants, seed } => {
                 if entrants.len() < 2 || entrants.len() > 400 {

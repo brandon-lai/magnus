@@ -1,5 +1,6 @@
 // The sim on the main thread, for the career screens and a career round's leaderboard: one
-// instance, and one generated field per career seed, shared by every screen that needs them.
+// instance, and one generated field per career (seed and country), shared by every screen
+// that needs them.
 import { SIM_URL } from "@/lib/assets"
 import { Sim } from "@/lib/sim/wasm"
 import type { Golfer } from "@/lib/career/engine"
@@ -13,8 +14,10 @@ export const loadSim = () =>
     })
     .then((b) => Sim.load(b)))
 
-const fields = new Map<number, Golfer[]>()
-export const fieldFor = (sim: Sim, seed: number) => {
-  if (!fields.has(seed)) fields.set(seed, sim.call<Golfer[]>({ cmd: "field", seed }))
-  return fields.get(seed)!
+const fields = new Map<string, Golfer[]>()
+/** The ranked field, then the club golfers of the player's country. */
+export const fieldFor = (sim: Sim, seed: number, country: string) => {
+  const k = `${seed}:${country}`
+  if (!fields.has(k)) fields.set(k, sim.call<Golfer[]>({ cmd: "field", seed, country }))
+  return fields.get(k)!
 }

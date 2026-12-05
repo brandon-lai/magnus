@@ -105,7 +105,7 @@ export default function PlayScreen() {
         }
         const leaders = async (played: E.Played, after: number): Promise<Leaders | undefined> => {
           const sim = await loadSim()
-          const field = fieldFor(sim, c.seed)
+          const field = fieldFor(sim, c.seed, c.country)
           const st = E.standings(c, sim, field, played, key, after)
           if (!st) return undefined
           const top = st.rows.slice(0, 5)

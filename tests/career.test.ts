@@ -13,7 +13,7 @@ let field: Golfer[]
 
 beforeAll(async () => {
   sim = await Sim.load(readFileSync(join(__dirname, "../public/sim/magnus_sim.wasm")))
-  field = sim.call<Golfer[]>({ cmd: "field", seed: 2028 })
+  field = sim.call<Golfer[]>({ cmd: "field", seed: 2028, country: "United States" })
 })
 
 /** Sim a season: enter whatever is open on the way, in sim mode, and play nothing. */
@@ -97,6 +97,57 @@ describe("career", () => {
     // Played rounds well under your index pull it down.
     expect(out.career.handicap).toBeLessThan(c.handicap)
     expect(out.career.fatigue).toBeGreaterThan(c.fatigue)
+  })
+
+  // Canada has short name lists that the ranked field nearly uses up, so its club golfers
+  // need CLUB_NAMES; without them a Canadian's club had seven members.
+  it.each(["United States", "Canada"])("a new golfer's club championship is a club field, not a national one (%s)", (country) => {
+    // Drawn from the ranked amateurs alone, leaning to the best, a new 1.8 golfer simmed
+    // last at their own club, behind winners six under a round.
+    const field = sim.call<Golfer[]>({ cmd: "field", seed: 2028, country })
+    const finish: number[] = []
+    const winner: number[] = []
+    for (let seed = 1; seed <= 8; seed++) {
+      let c = newCareer({ name: "Test Player", country, seed })
+      const club = calendar(c).find((s) => s.event.id === "club-champ")!
+      c = enter(c, club.key, "sim")
+      while (c.week <= club.week) {
+        const out = advance(c, sim, field)
+        const lines = out.boards.find((b) => b.slot.key === club.key)?.board.lines
+        if (lines) {
+          finish.push(lines.find((l) => l.id === ME)!.pos / lines.length)
+          const w = lines.find((l) => l.pos === 1)!
+          winner.push(w.to_par / w.rounds.length)
+          const others = lines.filter((l) => l.id !== ME).map((l) => field[l.id])
+          expect(others.filter((g) => g.tier === "club").length).toBeGreaterThan(others.length / 2)
+          expect(others.every((g) => g.country === country)).toBe(true)
+        }
+        c = out.career
+      }
+    }
+    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]
+    expect(finish.length).toBe(8)
+    expect(median(finish)).toBeGreaterThan(0.1)
+    expect(median(finish)).toBeLessThan(0.6)
+    expect(median(winner)).toBeGreaterThan(-3)
+    expect(median(winner)).toBeLessThan(1)
+  })
+
+  it("club golfers play local events and nothing else", () => {
+    expect(field.every((g, i) => g.id === i)).toBe(true)
+    const isClub = (id: number) => id !== ME && field[id].tier === "club"
+    let c = newCareer({ name: "Test Player", country: "United States", seed: 7 })
+    let local = 0
+    while (c.season === 1) {
+      const out = advance(c, sim, field)
+      for (const { slot, board } of out.boards) {
+        const n = board.lines.filter((l) => isClub(l.id)).length
+        if (slot.event.tier === "local") local += n
+        else expect(n, slot.event.name).toBe(0)
+      }
+      c = out.career
+    }
+    expect(local).toBeGreaterThan(300)
   })
 
   it("the leaderboard mid-event shows the scores the final board will", () => {

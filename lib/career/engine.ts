@@ -51,6 +51,8 @@ export type RuleEvent = {
   prize?: string
   fast_track_win?: number
   fast_track_selection?: number
+  /** Local events: the share of the field that comes from the ranked golfers; club golfers fill the rest. */
+  ranked_share?: number
 }
 
 export type Exit = { id: string; name: string; rule: string; threshold?: number; check: Record<string, unknown> }
@@ -85,7 +87,8 @@ export type Golfer = {
   last: string
   country: string
   age: number
-  tier: "junior" | "college" | "elite" | "mid_am"
+  /** "club": an unranked member of your own country's clubs, who plays only local events. */
+  tier: "junior" | "college" | "elite" | "mid_am" | "club"
   skill: number
   spread: number
   speed: number
@@ -436,8 +439,10 @@ function entrantsFor(c: Career, slot: Slot, field: Golfer[], busy: Set<number>, 
   const e = slot.event
   const en = e.entry
   const season = c.season
+  const local = e.tier === "local"
   const pool = field.filter((g) => {
     if (busy.has(g.id)) return false
+    if (g.tier === "club" && !local) return false
     const a = ageNow(g, season)
     if (en.max_age !== undefined && a > en.max_age) return false
     if (en.min_age !== undefined && a < en.min_age) return false
@@ -471,14 +476,24 @@ function entrantsFor(c: Career, slot: Slot, field: Golfer[], busy: Set<number>, 
     }
     return byRank.slice(0, Math.min(e.field, per * 2))
   }
-  // Who enters: a seeded draw for each golfer's schedule, leaning toward better and
-  // better-ranked golfers. Local events draw only from your own region's golfers.
+  // Who enters: a seeded draw for each golfer's schedule. Away from home it leans toward
+  // better and better-ranked golfers, who chase the bigger events.
   const eh = strHash(e.id)
+  const noise = (g: Golfer) => 2.5 * gauss(c.seed, g.id, season, slot.week, eh)
+  const key = new Map(pool.map((g) => [g.id, local ? noise(g) : 0.5 * g.skill - (ranks.has(g.id) ? (3000 - Math.min(ranks.get(g.id)!, 3000)) / 1500 : 0) + noise(g)]))
+  const byKey = (a: Golfer, b: Golfer) => key.get(a.id)! - key.get(b.id)!
+  if (!local) return pool.sort(byKey).slice(0, e.field)
+  // Local events are mostly club golfers, as real ones are, and whoever is free that week
+  // within the entry limits: the best amateurs are away at bigger events. A field drawn from
+  // the ranked golfers alone, leaning to the best of them, was a national field, and put a
+  // new 1.8 golfer last at their own club. The rest are ranked golfers from your region,
+  // your own country's first. When either group runs short, the other fills the field.
   const region = h32(c.seed, 5) % 6
-  const local = e.tier === "local"
-  const open = local ? pool.filter((g) => h32(g.id, 99) % 6 === region) : pool
-  const key = new Map(open.map((g) => [g.id, 0.5 * g.skill - (ranks.has(g.id) ? (3000 - Math.min(ranks.get(g.id)!, 3000)) / 1500 : 0) + 2.5 * gauss(c.seed, g.id, season, slot.week, eh)]))
-  return open.sort((a, b) => key.get(a.id)! - key.get(b.id)!).slice(0, e.field)
+  const near = pool.filter((g) => g.tier !== "club" && h32(g.id, 99) % 6 === region).sort(byKey)
+  const ranked = [...near.filter((g) => g.country === c.country), ...near.filter((g) => g.country !== c.country)]
+  const club = pool.filter((g) => g.tier === "club").sort(byKey)
+  const fromClub = club.slice(0, e.field - Math.min(ranked.length, Math.round((e.ranked_share ?? 0.25) * e.field)))
+  return [...fromClub, ...ranked.slice(0, e.field - fromClub.length)].sort(byKey)
 }
 
 const formOf = (c: Career, g: Golfer) => 0.6 * gauss(c.seed, g.id, c.season, 7)

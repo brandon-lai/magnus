@@ -30,6 +30,9 @@ pub enum Tier {
     Elite,
     /// 25 and over, amateurs with careers off the course.
     MidAm,
+    /// Unranked members who fill club championships and county amateurs, 15 to 64. They come
+    /// from one country (the player's) and play only local events. See `club`.
+    Club,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -147,6 +150,74 @@ const NAMES: &[(&str, &str, &str)] = &[
         "Denmark",
         "Magnus Emil Frederik Mikkel Rasmus Kasper Mads Anders Jeppe Oliver",
         "Vestergaard Kjaersgaard Damgaard Norgaard Ostergaard Holmgaard Skovgaard Bundgaard Lykkegaard Thygesen",
+    ),
+];
+
+/// More names, for club golfers only. The short lists above are nearly used up by the ranked
+/// field (Germany's ten by ten has 95 ranked golfers in it), and a club runs from juniors to
+/// members in their sixties, so these lean toward an older generation's names. They're kept
+/// apart so the ranked field, and every save that names it, stays exactly as it was. The
+/// United States list above is already long enough.
+const CLUB_NAMES: &[(&str, &str, &str)] = &[
+    (
+        "England",
+        "Gary Steve Neil Paul Ian Martin Stuart Darren Craig Lee Wayne Graham",
+        "Bowes Cartwright Dawber Entwistle Fothergill Greenhalgh Hargreaves Ibbotson",
+    ),
+    (
+        "Scotland",
+        "Alistair Douglas Gordon Kenneth Neil Stewart Graeme Duncan Archie Callum Rory Jamie Blair",
+        "Abernethy Baird Cairns Dunbar Fyfe Guthrie Kerr Lamont",
+    ),
+    (
+        "Ireland",
+        "Brendan Colm Declan Dermot Eamon Fergal Gearoid Kevin Liam Mairtin Ruairi Sean Tomas Brian",
+        "Boylan Carrigan Delaney Fogarty Gallagher Keogh Lynch Mulcahy Nagle Prendergast Twomey",
+    ),
+    (
+        "Australia",
+        "Craig Shane Glenn Brett Wayne Darren Troy Jarrod",
+        "Abbott Brimble Cosgrove Delahunty Eggins Fairweather Hockley Jarvis Kilpatrick Loveday McCubbin Nankervis",
+    ),
+    (
+        "Japan",
+        "Hiroshi Takashi Kazuya Masato Satoru Tetsuya Yusuke Shota Kohei Tatsuya Hiroki Daisuke",
+        "Arai Endo Fukuda Goto Hirano Kubota Maeda Nomura Sasaki Tamura Ueda",
+    ),
+    (
+        "Korea",
+        "Sanghoon Kyuhwan Donghyun Youngjin Hyunsoo Taewoo Sangwoo Jiwon Hyungjun Wonjae Joonseo Inho Kyungmin Jaesung Seungho Byungchul Youngsoo Chulmin",
+        "Yoo Moon Jeon Bae Ryu Nam Ha Yang",
+    ),
+    (
+        "Sweden",
+        "Johan Magnus Fredrik Mattias Henrik Anders Peter Mikael Jonas Per Erik Gustav Nils Karl Olle Emil Sixten Ture",
+        "Ahlgren Berglund Dahlberg Engstrom Fagerlund Hellstrom Isaksson Jonsson Lindgren Malmberg Nyberg Ostlund Rydell Sandberg Torstensson Wennberg Akesson Holmberg",
+    ),
+    (
+        "Spain",
+        "Jorge Carlos Manuel Raul Ignacio Ruben Gonzalo Fernando Inigo Xabier Aitor Mikel Jon Asier Borja Daniel Rafael Luis",
+        "Agirre Beristain Elorza Garmendia Goikoetxea Ibarguen Lizarraga Mendizabal Olaizola Ormaetxea Uriarte Larrea Azpiazu Altuna Landa Etxaniz Salaberria Unanue",
+    ),
+    (
+        "Canada",
+        "Marc Luc Pierre Denis Guy Andre Steve Dave Kevin Darren Shawn Jeff Rob Gord Ian Doug Jean Yannick",
+        "Boucher Gagnon Lavoie Fortin Belanger Pelletier Levesque Bergeron Cote Morin Poirier Leblanc Fraser Campbell MacLeod Sinclair Arsenault Doucet",
+    ),
+    (
+        "Argentina",
+        "Facundo Nicolas Martin Federico Gonzalo Ignacio Maximiliano Ezequiel Leandro Matias Sebastian Diego Pablo Hernan Ramiro Gaston Lucas Emiliano Andres Juan",
+        "Acosta Benitez Cardozo Dominguez Escalante Arce Godoy Herrera Juarez Ledesma Medina Navarro Olmedo Paz Rios Sosa Toledo Vera Bravo Correa",
+    ),
+    (
+        "Germany",
+        "Thomas Stefan Andreas Matthias Christian Markus Michael Jan Sebastian Daniel Philipp Maximilian Julian Fabian Dominik Sven Uwe Jens Dirk Holger",
+        "Achterberg Bachmann Dreyer Ebert Fiedler Haberland Hartwig Jaeckel Kessler Lorenz Mahler Nagel Pfeiffer Rademacher Seidel Thiele Vogt Wagner Ziegler Brandt",
+    ),
+    (
+        "Denmark",
+        "Christian Morten Henrik Lars Jens Torben Soren Niels Jesper Jakob Simon Nikolaj Mathias Tobias Kristian Bo Ulrik Asger Villads",
+        "Aagaard Bisgaard Dalsgaard Kragh Graversen Hvidberg Juhl Klitgaard Lauritsen Mogensen Nygaard Overgaard Rask Skou Thomsen Vinther Westergaard Brix Lindholm",
     ),
 ];
 
@@ -272,6 +343,16 @@ fn lists() -> Vec<(&'static str, Vec<&'static str>, Vec<&'static str>)> {
         .collect()
 }
 
+/// A country's names for club golfers: its ranked-field lists, then its `CLUB_NAMES`.
+fn club_lists(country: &str) -> Option<(&'static str, Vec<&'static str>, Vec<&'static str>)> {
+    let (c, mut firsts, mut lasts) = lists().into_iter().find(|(c, _, _)| *c == country)?;
+    if let Some((_, f, l)) = CLUB_NAMES.iter().find(|(c, _, _)| *c == country) {
+        firsts.extend(f.split(' '));
+        lasts.extend(l.split(' '));
+    }
+    Some((c, firsts, lasts))
+}
+
 /// Every given-name and family-name pair the generator can reach that is on the blocklist.
 /// The blocklist test uses it to prove the redraw is exercised, not just never needed.
 pub fn reachable_blocked() -> Vec<String> {
@@ -342,7 +423,7 @@ pub fn generate(seed: u64, size: usize) -> Vec<Golfer> {
             Tier::Junior => 14 + rng.below(5) as u32,
             Tier::College => 18 + rng.below(5) as u32,
             Tier::Elite => 19 + rng.below(6) as u32,
-            Tier::MidAm => 25 + rng.below(21) as u32,
+            Tier::MidAm | Tier::Club => 25 + rng.below(21) as u32,
         };
         // Mean score against par on a championship setup. Elite amateurs average about
         // even par; the deep end of a national junior field sits near 80.
@@ -350,7 +431,7 @@ pub fn generate(seed: u64, size: usize) -> Vec<Golfer> {
             Tier::Junior => 4.6,
             Tier::College => 2.6,
             Tier::Elite => 1.2,
-            Tier::MidAm => 3.4,
+            Tier::MidAm | Tier::Club => 3.4,
         };
         let skill = base + 2.0 * rng.normal();
         let skill = if skill < -3.5 { -3.5 + 0.2 * rng.f64() } else { skill };
@@ -360,7 +441,7 @@ pub fn generate(seed: u64, size: usize) -> Vec<Golfer> {
             Tier::Junior => 104.0,
             Tier::College => 112.0,
             Tier::Elite => 113.0,
-            Tier::MidAm => 106.0,
+            Tier::MidAm | Tier::Club => 106.0,
         } + 5.0 * rng.normal()
             - 0.6 * skill;
         let tempo = (3.0 + 0.18 * rng.normal()).clamp(2.4, 3.6);
@@ -376,6 +457,72 @@ pub fn generate(seed: u64, size: usize) -> Vec<Golfer> {
             skill,
             spread,
             speed: speed.clamp(88.0, 128.0),
+            tempo,
+            miss,
+            composure,
+        });
+    }
+    out
+}
+
+/// How many club golfers a career gets: enough for a 144-player state amateur in a week
+/// when a smaller country runs out of names first.
+pub const CLUB_SIZE: usize = 600;
+
+/// The club golfers of one country, appended after the ranked field. The ranked field is the
+/// world's competitive amateurs: its median golfer is about a +0.5 index and almost nobody in
+/// it is above 3. A club championship or county amateur drawn only from it is as strong as a
+/// national event, which put a new 1.8 golfer last in every local event they simmed. Real local
+/// fields are mostly members: these average about a 3 index, nine in ten between +0.5 and 7
+/// (the ruleset's own entry limits are 9.0 for a club championship and 5.0 for a county amateur).
+///
+/// Ids continue from the ranked field's, so `field[id]` still finds every golfer. Names come
+/// from that country's lists, never repeat a ranked golfer's and are never blocked; a country
+/// whose lists run out gets fewer club golfers, and its local events fill from ranked golfers.
+/// The stream is separate from `generate`'s, so the ranked field is unchanged.
+pub fn club(seed: u64, country: &str, size: usize, ranked: &[Golfer]) -> Vec<Golfer> {
+    let Some((country, firsts, lasts)) = club_lists(country) else {
+        return Vec::new();
+    };
+    let (firsts, lasts) = (&firsts, &lasts);
+    let blocked = blocked_set();
+    let mut taken: BTreeSet<String> = ranked.iter().map(|g| normal(&g.name())).collect();
+    let tag = country.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let mut rng = Rng::new(seed_of(&[seed, 0x636c_7562, tag]));
+    let first_id = ranked.len() as u32;
+    let mut out = Vec::with_capacity(size);
+    'golfer: for i in 0..size {
+        let mut name = None;
+        for _ in 0..60 {
+            let f = *rng.pick(firsts);
+            let l = *rng.pick(lasts);
+            let n = normal(&format!("{} {}", f, l));
+            if !blocked.contains(&n) && !taken.contains(&n) {
+                taken.insert(n);
+                name = Some((f, l));
+                break;
+            }
+        }
+        let Some((first, last)) = name else { break 'golfer };
+        // Members of every age: some juniors, most of them grown-ups with jobs.
+        let age = if rng.f64() < 0.15 { 15 + rng.below(4) as u32 } else { 19 + rng.below(46) as u32 };
+        let skill = 7.5 + 2.6 * rng.normal();
+        let skill = if skill < 1.0 { 1.0 + 0.3 * rng.f64() } else { skill };
+        let spread = (2.5 + 0.12 * skill + 0.35 * rng.normal()).clamp(2.1, 4.2);
+        let speed = (102.0 + 6.0 * rng.normal() - 0.6 * skill - if age > 50 { 0.4 * (age - 50) as f64 } else { 0.0 }).clamp(88.0, 128.0);
+        let tempo = (3.0 + 0.18 * rng.normal()).clamp(2.4, 3.6);
+        let miss = *rng.pick(&[Miss::Hook, Miss::Slice, Miss::Thin, Miss::Heavy, Miss::Push, Miss::Pull]);
+        let composure = (0.45 + 0.18 * rng.normal() - 0.03 * skill).clamp(0.05, 0.95);
+        out.push(Golfer {
+            id: first_id + i as u32,
+            first: first.to_string(),
+            last: last.to_string(),
+            country: country.to_string(),
+            age,
+            tier: Tier::Club,
+            skill,
+            spread,
+            speed,
             tempo,
             miss,
             composure,
@@ -427,5 +574,44 @@ mod tests {
         assert!(f.iter().all(|g| g.skill >= -3.5 && g.spread >= 2.1 && g.spread <= 4.2));
         assert!(f.iter().all(|g| (88.0..=128.0).contains(&g.speed)));
         assert!(f.iter().filter(|g| g.tier == Tier::MidAm).all(|g| g.age >= 25));
+    }
+
+    #[test]
+    fn club_golfers_are_local_weaker_and_named_apart() {
+        let f = generate(7, FIELD_SIZE);
+        let index = |g: &Golfer| g.skill - 1.0 - 0.97 * g.spread;
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v[v.len() / 2]
+        };
+        let c = club(7, "United States", CLUB_SIZE, &f);
+        assert_eq!(c.len(), CLUB_SIZE);
+        assert!(c.iter().enumerate().all(|(i, g)| g.id as usize == f.len() + i), "ids follow the ranked field's");
+        assert!(c.iter().all(|g| g.country == "United States" && g.tier == Tier::Club));
+        let ranked_mid = median(f.iter().map(index).collect());
+        let club_mid = median(c.iter().map(index).collect());
+        assert!(ranked_mid < 1.0 && (2.0..4.5).contains(&club_mid), "ranked median {ranked_mid:.1}, club median {club_mid:.1}");
+        // Most can enter a club championship (9.0), and about half a county amateur (5.0)... or more.
+        let under = |x: f64| c.iter().filter(|g| index(g) <= x).count() as f64 / c.len() as f64;
+        assert!(under(9.0) > 0.95 && (0.6..0.9).contains(&under(5.0)), "{} {}", under(9.0), under(5.0));
+        let ranked_names: BTreeSet<String> = f.iter().map(|g| normal(&g.name())).collect();
+        let blocked = blocked_set();
+        let mut seen = BTreeSet::new();
+        for g in &c {
+            let n = normal(&g.name());
+            assert!(!ranked_names.contains(&n) && !blocked.contains(&n) && seen.insert(n), "{}", g.name());
+        }
+        // The ranked field is untouched, and every playable country fills its club from its own
+        // names plus its CLUB_NAMES, with no name listed twice.
+        assert_eq!(generate(7, FIELD_SIZE), f);
+        let mut sizes = Vec::new();
+        for (country, _, _) in CLUB_NAMES {
+            let (_, firsts, lasts) = club_lists(country).expect("every club list is a ranked country's");
+            assert_eq!(firsts.iter().collect::<BTreeSet<_>>().len(), firsts.len(), "{country}: a given name is listed twice");
+            assert_eq!(lasts.iter().collect::<BTreeSet<_>>().len(), lasts.len(), "{country}: a family name is listed twice");
+            sizes.push((*country, club(7, country, CLUB_SIZE, &f).len()));
+        }
+        assert!(sizes.iter().all(|(_, n)| *n == CLUB_SIZE), "{sizes:?}");
+        assert!(club(7, "Atlantis", CLUB_SIZE, &f).is_empty());
     }
 }
